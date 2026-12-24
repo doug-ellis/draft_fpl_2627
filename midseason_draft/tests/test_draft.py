@@ -1,5 +1,6 @@
 import builtins
 import json
+import random
 from collections import Counter
 
 import pandas as pd
@@ -7,6 +8,7 @@ import pytest
 import requests
 
 import draft
+import draft_session
 from conftest import OWNERS, make_player
 from squad_selection import get_owner_dict
 
@@ -76,7 +78,7 @@ def test_save_undo_and_resume_restore_exact_state(game, type_in, players, tmp_pa
     after_one = saved(tmp_path)
     game.record(2)
     type_in("New Guy", "Club B", "mid")
-    game.add_player()
+    game.ask_for_missing_player()
     assert game.picks == [1, 2, -1]
 
     type_in("resume")
@@ -116,25 +118,25 @@ def test_resume_warnings(game, type_in, players, tmp_path, capsys):
 
 
 def test_changed_order_must_fit_saved_picks(order, players):
-    with pytest.raises(SystemExit, match="do not fit"):
+    with pytest.raises(draft.DraftError, match="do not fit"):
         draft.check_replay(order, {"picks": [1, 1], "added": []}, players)
-    draft.check_replay(order, None, players)
     draft.check_replay(order, {"picks": [1, 2], "added": []}, players)
 
 
 def test_add_rejects_full_position(game, type_in):
     game.picks = [301, *range(101, 119), 302, 303, *range(201, 219)]
     type_in("New Guy", "Club B", "FWD")
-    game.add_player()
+    with pytest.raises(draft.DraftError, match="already has 3 FWD"):
+        game.ask_for_missing_player()
     assert len(game.picks) == 39 and -1 not in game.players
 
 
 def test_failed_save_does_not_stop_the_draft(game, monkeypatch, capsys):
-    monkeypatch.setattr(draft.os, "replace", lambda *a: (_ for _ in ()).throw(PermissionError("locked")))
-    monkeypatch.setattr(draft.time, "sleep", lambda s: None)
+    monkeypatch.setattr(draft_session.os, "replace", lambda *a: (_ for _ in ()).throw(PermissionError("locked")))
+    monkeypatch.setattr(draft_session.time, "sleep", lambda s: None)
     game.record(1)
     assert game.picks == [1]
-    assert "could not save" in capsys.readouterr().out
+    assert "Could not save" in capsys.readouterr().out
 
 
 def test_goalkeeper_reminder(game, capsys):
@@ -191,10 +193,10 @@ def test_sync_records_after_confirmation(game, type_in, monkeypatch, tmp_path):
     monkeypatch.setattr(requests, "get", lambda *a, **k: Response(site(game, [1, 2, 3])))
     game.record(1)
     type_in("n")
-    game.sync()
+    game.handle("sync")
     assert game.picks == [1]
     type_in("")
-    game.sync()
+    game.handle("sync")
     assert game.picks == [1, 2, 3] == saved(tmp_path)["picks"]
 
 
@@ -202,7 +204,7 @@ def test_sync_records_after_confirmation(game, type_in, monkeypatch, tmp_path):
 def test_sync_bad_response_changes_nothing(game, monkeypatch, tmp_path, body, capsys):
     monkeypatch.setattr(requests, "get", lambda *a, **k: Response(body))
     game.record(1)
-    game.sync()
+    game.handle("sync")
     assert game.picks == [1]
     assert "Carry on typing" in capsys.readouterr().out
     assert (tmp_path / "sync_response.json").read_text(encoding="utf-8") == body
@@ -214,6 +216,43 @@ def test_sync_timeout_changes_nothing(game, monkeypatch, capsys):
         raise requests.Timeout("too slow")
     monkeypatch.setattr(requests, "get", slow)
     game.record(1)
-    game.sync()
+    game.handle("sync")
     assert game.picks == [1]
     assert "Carry on typing" in capsys.readouterr().out
+
+
+# --- Shared session behaviour ---
+
+def test_change_in_another_program_is_not_overwritten(game, players, order, tmp_path):
+    game.record(1)
+    other = draft_session.DraftSession(dict(players), "hash", order, tmp_path, picks=[1])
+    other.record(2)
+    with pytest.raises(draft.DraftError, match="another window"):
+        game.record(3)
+    with pytest.raises(draft.DraftError, match="another window"):
+        game.undo()
+    assert game.picks == [1]
+    assert saved(tmp_path)["picks"] == [1, 2]
+
+
+def test_record_many_is_all_or_nothing(game):
+    with pytest.raises(draft.DraftError, match="already taken"):
+        game.record_many([1, 2, 1])
+    assert game.picks == []
+
+
+def test_simulated_draft_is_legal_and_undo_returns_to_my_pick(players, order, tmp_path):
+    rng = random.Random(1)
+    session = draft_session.DraftSession(players, "hash", order, tmp_path)
+    session.simulate_until_my_turn(rng)
+    assert len(session.picks) == 3
+    assert session.undo_to_my_last_pick() == []  # I have not picked yet
+    while not session.is_complete:
+        session.record(draft.logic.recommend(order, session.picks, players)[0]["player_id"])
+        session.simulate_until_my_turn(rng)
+    assert len(set(session.picks)) == 150
+    for owner in order:
+        assert Counter(players[i]["position"] for i in session.squad(owner)) == draft.logic.POS_QUOTA
+    before = list(session.picks)
+    session.undo_to_my_last_pick()
+    assert session.on_clock == "Doug" and session.picks == before[:143]

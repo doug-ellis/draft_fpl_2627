@@ -1,25 +1,24 @@
 """Interactive draft assistant. Works offline once prepare.py has written the board."""
 import argparse
-import hashlib
 import json
-import os
 import sys
 import time
-from datetime import datetime
 from pathlib import Path
 
-import pandas as pd
-
 import draft_logic as logic
-
-BASE_DIR = Path(__file__).resolve().parent
-sys.path.append(str(BASE_DIR.parent / "transfer"))
+from draft_session import (
+    ME,
+    OUTPUTS_DIR,
+    SAVE_NAME,
+    DraftError,
+    DraftSession,
+    check_replay,
+    load_board,
+    read_save,
+    set_save_aside,
+)
 from squad_selection import get_owner_dict
 
-OUTPUTS_DIR = BASE_DIR / "outputs"
-ME = "Doug"
-CHOICES_URL = "https://draft.premierleague.com/api/draft/3875/choices"
-SYNC_TIMEOUT = (2, 3)  # seconds to connect, then to respond
 MAX_LISTED = 15
 COMMANDS = "undo, squad, board, add, sync, quit"
 
@@ -34,32 +33,6 @@ def parse_args():
     parser.add_argument("--save-dir", type=Path, default=OUTPUTS_DIR,
                         help="Where to save the draft. Use a different folder for a mock draft.")
     return parser.parse_args()
-
-
-# --- Files ---
-
-def write_text_safely(path, text, attempts=5):
-    """Writes to a temporary file, then swaps it in, so a crash cannot leave half a
-    file. OneDrive can lock files briefly, so the swap is retried."""
-    path.parent.mkdir(parents=True, exist_ok=True)
-    tmp = path.with_name(path.name + ".tmp")
-    for attempt in range(attempts):
-        try:
-            tmp.write_text(text, encoding="utf-8")
-            os.replace(tmp, path)
-            return
-        except OSError:
-            if attempt == attempts - 1:
-                raise
-            time.sleep(0.2)
-
-
-def load_board(path):
-    board_df = pd.read_csv(path, keep_default_na=False)
-    for col in ("ros_points", "vor"):
-        board_df[col] = pd.to_numeric(board_df[col])
-    players = {p["player_id"]: p for p in board_df.to_dict("records")}
-    return players, hashlib.sha1(path.read_bytes()).hexdigest()
 
 
 # --- Display ---
@@ -81,65 +54,40 @@ def print_table_header():
     print(f"     {'Name':<22} {'Pos':<4} {'Club':<15} {'Points':>6} {'VOR':>7}")
 
 
-class Draft:
-    def __init__(self, players, board_hash, order, save_dir, picks=None, added=None):
-        self.players = players
-        self.board_hash = board_hash
-        self.order = order
-        self.save_dir = save_dir
-        self.picks = picks or []
-        for player in added or []:
-            self.players[player["player_id"]] = player
-        self.slots = logic.snake_order(order)
+class Draft(DraftSession):
+    """A draft session that talks through the terminal."""
 
-    # --- State changes: every one is saved ---
+    # --- State changes ---
 
     def save(self):
-        state = {
-            "board_hash": self.board_hash,
-            "order": self.order,
-            "picks": self.picks,
-            "added": [p for player_id, p in self.players.items() if player_id < 0],
-        }
-        try:
-            write_text_safely(self.save_dir / "draft_save.json", json.dumps(state, indent=1))
-        except OSError as e:
-            print(f"  WARNING: could not save ({e}). The draft continues and will retry after the next pick.")
+        super().save()
+        if self.save_error:
+            print(f"  WARNING: {self.save_error}")
 
     def record(self, player_id):
-        owner = self.slots[len(self.picks)]
-        self.picks.append(player_id)
-        self.save()
+        owner = self.on_clock
+        super().record(player_id)
         print(f"  >> Pick {len(self.picks)}: {owner} takes {describe(self.players[player_id])}")
         if owner == ME and self.players[player_id]["position"] == "GK":
             self.remind_goalkeepers()
 
-    def undo(self):
-        if not self.picks:
+    def undo(self, n_picks=1):
+        removed = super().undo(n_picks)
+        if not removed:
             print("  Nothing to undo.")
-            return
-        player_id = self.picks.pop()
-        print(f"  Undid pick {len(self.picks) + 1}: {self.players[player_id]['name']}")
-        if player_id < 0:
-            del self.players[player_id]
-        self.save()
+        for i, player in enumerate(removed):
+            print(f"  Undid pick {len(self.picks) + len(removed) - i}: {player['name']}")
+        return removed
 
     # --- Views ---
 
-    def my_squad(self):
-        return logic.get_squad(ME, self.order, self.picks)
-
     def remind_goalkeepers(self):
-        n_gk = sum(self.players[i]["position"] == "GK" for i in self.my_squad())
-        if n_gk != 1:
-            return
-        if logic.round_of(len(self.picks)) < logic.SECOND_GK_ROUND:
-            print(f"  REMINDER: take the other goalkeepers off your site watchlist until round {logic.SECOND_GK_ROUND}.")
-        else:
-            print("  REMINDER: make sure goalkeepers are back on your site watchlist.")
+        reminder = self.goalkeeper_reminder()
+        if reminder:
+            print(f"  REMINDER: {reminder}")
 
     def show_squad(self, owner=ME):
-        squad = logic.get_squad(owner, self.order, self.picks)
+        squad = self.squad(owner)
         print(f"  {owner}'s squad ({len(squad)}/{logic.N_ROUNDS}):")
         for pos in logic.POSITIONS:
             names = [f"{self.players[i]['name']} ({self.players[i]['club']})"
@@ -191,13 +139,9 @@ class Draft:
         player = self.choose_player(text)
         if player is None:
             return
-        problem = logic.check_pick(player["player_id"], self.order, self.picks, self.players)
-        if problem:
-            print(f"  Not allowed: {problem}")
-            return
         self.record(player["player_id"])
 
-    def add_player(self):
+    def ask_for_missing_player(self):
         """Records a pick for someone who joined the game after prepare.py ran."""
         name = ask("  Name of the missing player (Enter to cancel): ")
         if not name:
@@ -212,38 +156,12 @@ class Draft:
         if position not in logic.POSITIONS:
             print("  Not a position. Nothing added.")
             return
-        player_id = min([0, *self.players]) - 1
-        self.players[player_id] = {
-            "player_id": player_id, "name": name, "full_name": name, "club": club, "position": position,
-            "ros_points": 0.0, "vor": 0.0, "status": "a", "news": "",
-        }
-        problem = logic.check_pick(player_id, self.order, self.picks, self.players)
-        if problem:
-            del self.players[player_id]
-            print(f"  Not allowed: {problem}")
-            return
-        self.record(player_id)
+        self.add_player(name, club, position)
 
     def sync(self):
         """Offers to record picks read from the site. Changes nothing if anything looks wrong."""
-        import requests
-
         start = time.monotonic()
-        body = None
-        try:
-            response = requests.get(CHOICES_URL, timeout=SYNC_TIMEOUT)
-            body = response.text
-            response.raise_for_status()
-            owner_by_entry = {int(entry): owner for entry, owner in get_owner_dict().items()}
-            new_picks = logic.validate_sync(response.json(), self.order, self.picks, self.players, owner_by_entry)
-        except (requests.RequestException, ValueError, logic.SyncError) as e:
-            print(f"  Sync failed: {e}\n  Nothing was recorded. Carry on typing.")
-            if body is not None:
-                try:
-                    write_text_safely(self.save_dir / "sync_response.json", body)
-                except OSError:
-                    pass
-            return
+        new_picks = self.fetch_new_site_picks()
         print(f"  Site read in {time.monotonic() - start:.1f}s.")
         if not new_picks:
             print("  No new picks.")
@@ -253,15 +171,20 @@ class Draft:
         if ask(f"  Record these {len(new_picks)} pick(s)? (Enter = yes, n = no): ").lower() not in ("", "y", "yes"):
             print("  Nothing was recorded.")
             return
-        had_gk = any(self.players[i]["position"] == "GK" for i in self.my_squad())
-        self.picks += new_picks
-        self.save()
+        had_gk = any(self.players[i]["position"] == "GK" for i in self.squad())
+        self.record_many(new_picks)
         print(f"  Recorded. {len(self.picks)} picks so far.")
         if not had_gk:
             self.remind_goalkeepers()
 
     def handle(self, text, recommended=None):
         """Acts on one line of input."""
+        try:
+            self.act_on(text, recommended)
+        except DraftError as e:
+            print(f"  Not done: {e}")
+
+    def act_on(self, text, recommended):
         command = text.lower()
         if command == "quit":
             raise Quit
@@ -272,7 +195,7 @@ class Draft:
         elif command == "board":
             self.show_board()
         elif command == "add":
-            self.add_player()
+            self.ask_for_missing_player()
         elif command == "sync":
             self.sync()
         elif text:
@@ -287,7 +210,7 @@ class Draft:
         shown_for = None  # picks when the turn was last shown, so commands do not reprint it
         best = None
         while True:
-            if len(self.picks) == len(self.slots):
+            if self.is_complete:
                 self.show_squad()
                 answer = ask("\nAll picks are in. Enter to finish, or 'undo': ").lower()
                 if answer == "":
@@ -295,9 +218,9 @@ class Draft:
                 if answer == "quit":
                     raise Quit
                 if answer == "undo":
-                    self.undo()
+                    self.handle("undo")
                 continue
-            owner = self.slots[len(self.picks)]
+            owner = self.on_clock
             if shown_for != self.picks:
                 shown_for = list(self.picks)
                 turn = "  <-- YOUR PICK" if owner == ME else ""
@@ -306,24 +229,13 @@ class Draft:
                 if owner == ME:
                     best = self.show_my_turn()
                 else:
-                    wait = self.slots[len(self.picks):].index(ME) if ME in self.slots[len(self.picks):] else None
+                    wait = self.picks_until_mine()
                     print(f"  Your next pick is {wait} away." if wait else "  You have no picks left.")
             if owner == ME:
                 self.handle(ask(f"Enter = {best['name']}, or type a name: "), recommended=best)
             else:
                 self.handle(ask(f"{owner} picked: "))
-        self.write_results()
-
-    def write_results(self):
-        rows = []
-        for i, player_id in enumerate(self.picks):
-            p = self.players[player_id]
-            rows.append({"pick": i + 1, "round": logic.round_of(i), "owner": self.slots[i],
-                         **{col: p[col] for col in ("player_id", "name", "full_name", "club", "position",
-                                                    "ros_points", "vor")}})
-        path = self.save_dir / "draft_results.csv"
-        write_text_safely(path, pd.DataFrame(rows).to_csv(index=False, lineterminator="\n"))
-        print(f"\nSaved all {len(rows)} picks to {path}")
+        print(f"\nSaved all {len(self.picks)} picks to {self.write_results()}")
 
 
 def ask(prompt):
@@ -355,20 +267,12 @@ def confirm_order(order, owners):
 
 def load_saved(save_path, players, board_hash):
     """Returns the saved state if the user resumes it, or None for a new draft."""
-    try:
-        state = json.loads(save_path.read_text(encoding="utf-8"))
-        n_picks = len(state["picks"])
-        known = set(players) | {p["player_id"] for p in state["added"]}
-        unknown = [i for i in state["picks"] if i not in known]
-        problem = f"it includes players missing from this board: {unknown}" if unknown else None
-    except (ValueError, KeyError, TypeError) as e:
-        n_picks, state, problem = 0, None, f"the file cannot be read ({e})"
-
+    state, problem = read_save(save_path, players)
     if problem:
         print(f"\nThere is a saved draft, but {problem}.")
         prompt = "Type 'new' to set it aside and start again, or 'quit': "
     else:
-        print(f"\nFound a saved draft with {n_picks} picks.")
+        print(f"\nFound a saved draft with {len(state['picks'])} picks.")
         if state["board_hash"] != board_hash:
             print("  WARNING: the board has changed since then, so recommendations may differ.")
         prompt = "Type 'resume' or 'new' (the old save is kept as a backup): "
@@ -379,22 +283,9 @@ def load_saved(save_path, players, board_hash):
         if answer == "resume" and not problem:
             return state
         if answer == "new":
-            backup = save_path.with_name(f"draft_save_{datetime.now():%Y%m%d_%H%M%S}.json")
-            save_path.rename(backup)
+            backup = set_save_aside(save_path)
             print(f"  Old draft kept as {backup.name}")
             return None
-
-
-def check_replay(order, state, players):
-    """If the order was changed on resume, the saved picks must still be legal under it."""
-    if not state:
-        return
-    players = {**players, **{p["player_id"]: p for p in state["added"]}}
-    for i, player_id in enumerate(state["picks"]):
-        problem = logic.check_pick(player_id, order, state["picks"][:i], players)
-        if problem:
-            raise SystemExit(f"The saved picks do not fit this order. Pick {i + 1}: {problem}\n"
-                             "Nothing was changed. Run draft.py again with the right order.")
 
 
 def main():
@@ -407,7 +298,7 @@ def main():
         raise SystemExit("outputs/draft_board.csv does not exist. Run prepare.py first.")
     players, board_hash = load_board(board_path)
     save_dir = args.save_dir.resolve()
-    save_path = save_dir / "draft_save.json"
+    save_path = save_dir / SAVE_NAME
 
     try:
         order = logic.parse_order(args.order, owners) if args.order else None
@@ -422,10 +313,14 @@ def main():
         if order is None and order_path.exists():
             order = json.loads(order_path.read_text(encoding="utf-8"))["order"]
         order = confirm_order(order, owners)
-        check_replay(order, state, players)
+        if state:
+            check_replay(order, state, players)
         draft = Draft(players, board_hash, order, save_dir,
-                      picks=state["picks"] if state else None, added=state["added"] if state else None)
+                      picks=state["picks"] if state else None, added=state["added"] if state else None,
+                      settings=state.get("settings") if state else None)
         draft.run()
+    except DraftError as e:
+        raise SystemExit(f"{e}\nRun draft.py again with the right order.") from e
     except Quit:
         print("\nStopped. Every pick is saved after it is made; run draft.py again to resume.")
 

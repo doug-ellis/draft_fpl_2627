@@ -5,6 +5,9 @@ It never logs in to the FPL site: you make every pick there yourself, and you ha
 
 Run every command from the repository root, in PowerShell.
 
+There is also a web version, with mock drafts: `python webapp/run.py` (see `webapp/README.md`). It can replace steps
+2-6 below. The terminal version is the backup, and either can resume the other's draft. Scraping is always done here.
+
 ## Before draft day: refresh the data
 
 The scraper saves **only the gameweek that is live when it runs**, so GW17, 18 and 19 each need their own run:
