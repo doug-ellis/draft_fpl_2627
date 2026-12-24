@@ -108,6 +108,20 @@ def test_resume_with_a_corrected_order(store):
     assert store.session.squad("Dave") == [301, 302, 303]
 
 
+def test_early_second_goalkeeper_needs_confirmation(store):
+    store.start(True, state.mock_order(ORDER, 1), auto_opponents=True)
+    store.pick(1, store.token, 1)
+    number, picks = next_number(store), list(store.session.picks)
+    keeper = next(i for i in range(2, 60) if i not in picks)
+    with pytest.raises(ds.NeedsConfirmation, match="already have a goalkeeper"):
+        store.pick(keeper, store.token, number)
+    with pytest.raises(ds.NeedsConfirmation):
+        store.add_player("New Keeper", "Club", "GK", store.token, number)
+    assert store.session.picks == picks
+    store.pick(keeper, store.token, number, confirmed=True)
+    assert store.session.picks[len(picks)] == keeper
+
+
 def test_mock_order():
     assert state.mock_order(ORDER) == ORDER
     for slot in (1, 5, 10):

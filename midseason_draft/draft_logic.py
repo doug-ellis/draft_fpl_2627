@@ -23,8 +23,9 @@ REPLACEMENT_RANK = {"GK": 15, "DEF": 42, "MID": 45, "FWD": 22}
 # The redrafted squads play these gameweeks. GW19 is never counted.
 ROS_GWS = list(range(20, 39))
 
-# No second goalkeeper is recommended before this round.
-SECOND_GK_ROUND = 11
+# Fewest of each position in a legal starting XI (the game's own limits).
+XI_MINIMUM = {"GK": 1, "DEF": 3, "MID": 2, "FWD": 1}
+XI_SIZE = 11
 
 
 # --- Building the board ---
@@ -176,11 +177,20 @@ def check_pick(player_id, order, picks, players):
     return None
 
 
-def recommendable_positions(squad, players, round_num):
-    """Open positions, minus GK if that would be an early second goalkeeper."""
+def has_starting_xi(squad, players):
+    """True if the squad can field a legal XI. Squad quotas already match the most that
+    can start in each outfield position, so only the minimums and the total matter."""
+    counts = {pos: sum(players[player_id]["position"] == pos for player_id in squad) for pos in POSITIONS}
+    if any(counts[pos] < XI_MINIMUM[pos] for pos in POSITIONS):
+        return False
+    return 1 + counts["DEF"] + counts["MID"] + counts["FWD"] >= XI_SIZE
+
+
+def recommendable_positions(squad, players):
+    """Open positions, minus GK if there is one already but not yet a full starting XI."""
     positions = open_positions(squad, players)
     has_gk = any(players[player_id]["position"] == "GK" for player_id in squad)
-    if has_gk and round_num < SECOND_GK_ROUND and positions != ["GK"]:
+    if has_gk and not has_starting_xi(squad, players):
         positions = [pos for pos in positions if pos != "GK"]
     return positions
 
@@ -195,7 +205,7 @@ def rank_players(players, taken, positions):
 def recommend(order, picks, players):
     """(best player, all eligible players best first) for whoever picks next."""
     owner = snake_order(order)[len(picks)]
-    positions = recommendable_positions(get_squad(owner, order, picks), players, round_of(len(picks)))
+    positions = recommendable_positions(get_squad(owner, order, picks), players)
     eligible = rank_players(players, picks, positions)
     if not eligible:
         raise ValueError(f"No eligible players left for {owner}.")

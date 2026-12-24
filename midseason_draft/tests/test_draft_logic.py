@@ -144,12 +144,26 @@ def test_check_pick_rejects_taken_and_full(order, players):
     assert logic.check_pick(240, order, picks, players) is None
 
 
-def test_second_goalkeeper_rule(players):
-    assert "GK" in logic.recommendable_positions([], players, 1)
-    assert "GK" not in logic.recommendable_positions([1], players, 10)
-    assert "GK" in logic.recommendable_positions([1], players, 11)
-    outfield_full = [1, *range(101, 106), *range(201, 206), *range(301, 304)]
-    assert logic.recommendable_positions(outfield_full, players, 10) == ["GK"]
+def squad_of(gk, defs, mids, fwds):
+    return [*range(1, 1 + gk), *range(101, 101 + defs), *range(201, 201 + mids), *range(301, 301 + fwds)]
+
+
+@pytest.mark.parametrize("counts, legal", [
+    ((1, 4, 4, 2), True), ((1, 3, 5, 2), True), ((1, 5, 2, 3), True), ((1, 5, 4, 1), True), ((1, 5, 5, 3), True),
+    ((1, 4, 4, 1), False),  # only ten
+    ((2, 4, 4, 1), False),  # eleven players, but two are goalkeepers
+    ((1, 5, 5, 0), False), ((1, 2, 5, 3), False), ((0, 5, 5, 3), False),
+])
+def test_starting_xi(players, counts, legal):
+    assert logic.has_starting_xi(squad_of(*counts), players) == legal
+
+
+def test_second_goalkeeper_waits_for_a_starting_xi(players):
+    assert "GK" in logic.recommendable_positions([], players)
+    assert "GK" not in logic.recommendable_positions(squad_of(1, 0, 0, 0), players)
+    assert logic.recommendable_positions(squad_of(1, 5, 5, 0), players) == ["FWD"]
+    assert "GK" in logic.recommendable_positions(squad_of(1, 4, 4, 2), players)
+    assert logic.recommendable_positions(squad_of(1, 5, 5, 3), players) == ["GK"]
 
 
 def test_recommend_highest_vor(order, players):
@@ -170,8 +184,8 @@ def test_full_draft_fills_every_squad_with_no_club_limit(order, players):
         squad = logic.get_squad(owner, order, picks)
         assert Counter(players[i]["position"] for i in squad) == logic.POS_QUOTA
         assert Counter(players[i]["club"] for i in squad) == {"Club A": 15}
-        gk_rounds = [i // 10 + 1 for i, p in enumerate(picks) if p in squad and players[p]["position"] == "GK"]
-        assert gk_rounds[1] >= 11
+        second_gk = [i for i, p in enumerate(squad) if players[p]["position"] == "GK"][1]
+        assert logic.has_starting_xi(squad[:second_gk], players)
 
 
 # --- Names ---

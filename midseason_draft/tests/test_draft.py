@@ -143,7 +143,7 @@ def test_goalkeeper_reminder(game, capsys):
     for player_id in (101, 102, 103):
         game.record(player_id)
     game.record(1)
-    assert "watchlist until round 11" in capsys.readouterr().out
+    assert "watchlist until you have a full starting XI" in capsys.readouterr().out
 
 
 def test_confirm_order(type_in, order):
@@ -256,3 +256,37 @@ def test_simulated_draft_is_legal_and_undo_returns_to_my_pick(players, order, tm
     before = list(session.picks)
     session.undo_to_my_last_pick()
     assert session.on_clock == "Doug" and session.picks == before[:143]
+
+
+def with_one_goalkeeper(game, n_picks):
+    """Doug (4th) takes goalkeeper 1 first; everyone then fills up legally to n_picks."""
+    game.record_many([201, 202, 203, 1])
+    while len(game.picks) < n_picks:
+        game.record_many([draft.logic.recommend(game.order, game.picks, game.players)[0]["player_id"]])
+
+
+def test_early_second_goalkeeper_needs_confirmation(game, type_in):
+    with_one_goalkeeper(game, 16)
+    assert game.on_clock == "Doug"
+    keeper = next(i for i in range(2, 60) if i not in game.picks)
+    type_in("n", "New Keeper", "Club B", "GK", "n", "y")
+    game.handle(f"#{keeper}")
+    game.handle("add")
+    assert len(game.picks) == 16
+    game.handle(f"#{keeper}")
+    assert game.picks[-1] == keeper
+
+
+def test_goalkeeper_check_applies_only_to_my_early_picks(game):
+    game.record_many([201, 202, 203])
+    game.check_early_goalkeeper("GK")  # my first
+    game.record_many([1])
+    game.check_early_goalkeeper("GK")  # someone else's turn
+    allowed = []
+    while not game.is_complete:
+        if game.on_clock == "Doug":
+            allowed.append((draft.logic.has_starting_xi(game.squad(), game.players), not game.is_early_goalkeeper("GK")))
+        game.record_many([draft.logic.recommend(game.order, game.picks, game.players)[0]["player_id"]])
+    # Refused exactly until the XI is complete, or once there are two goalkeepers anyway.
+    assert all(ok for xi, ok in allowed if xi) and not any(ok for xi, ok in allowed if not xi)
+    assert (False, False) in allowed and (True, True) in allowed

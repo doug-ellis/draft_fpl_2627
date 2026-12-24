@@ -12,6 +12,7 @@ from draft_session import (
     SAVE_NAME,
     DraftError,
     DraftSession,
+    NeedsConfirmation,
     check_replay,
     load_board,
     read_save,
@@ -139,7 +140,19 @@ class Draft(DraftSession):
         player = self.choose_player(text)
         if player is None:
             return
-        self.record(player["player_id"])
+        if self.goalkeeper_is_intended(player["position"]):
+            self.record(player["player_id"])
+
+    def goalkeeper_is_intended(self, position):
+        """Asks before recording an early second goalkeeper for me."""
+        try:
+            self.check_early_goalkeeper(position)
+        except NeedsConfirmation as e:
+            print(f"  {e}")
+            if ask("  Record it anyway? (y/n): ").lower() not in ("y", "yes"):
+                print("  Nothing was recorded.")
+                return False
+        return True
 
     def ask_for_missing_player(self):
         """Records a pick for someone who joined the game after prepare.py ran."""
@@ -156,7 +169,8 @@ class Draft(DraftSession):
         if position not in logic.POSITIONS:
             print("  Not a position. Nothing added.")
             return
-        self.add_player(name, club, position)
+        if self.goalkeeper_is_intended(position):
+            self.add_player(name, club, position)
 
     def sync(self):
         """Offers to record picks read from the site. Changes nothing if anything looks wrong."""

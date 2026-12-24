@@ -35,6 +35,10 @@ class DraftError(Exception):
     """The action was refused and nothing changed."""
 
 
+class NeedsConfirmation(DraftError):
+    """The action is legal but probably a mistake. Nothing changed; ask, then repeat it."""
+
+
 # --- Files ---
 
 def write_text_safely(path, text, attempts=5):
@@ -176,9 +180,25 @@ class DraftSession:
         n_gk = sum(self.players[i]["position"] == "GK" for i in self.squad())
         if n_gk != 1:
             return None
-        if logic.round_of(len(self.picks)) < logic.SECOND_GK_ROUND:
-            return f"Take the other goalkeepers off your site watchlist until round {logic.SECOND_GK_ROUND}."
+        if not logic.has_starting_xi(self.squad(), self.players):
+            return "Take the other goalkeepers off your site watchlist until you have a full starting XI."
         return "Make sure goalkeepers are back on your site watchlist."
+
+    def is_early_goalkeeper(self, position):
+        """True if my next pick would be a second goalkeeper before I have a full starting XI."""
+        if position != "GK" or self.on_clock != ME:
+            return False
+        squad = self.squad()
+        return ("GK" in logic.open_positions(squad, self.players) and "GK" not in
+                logic.recommendable_positions(squad, self.players))
+
+    def check_early_goalkeeper(self, position):
+        """Call before recording a pick made by hand. Not used for sync, which reports what
+        has already happened on the site."""
+        if self.is_early_goalkeeper(position):
+            mine = next(self.players[i]["name"] for i in self.squad() if self.players[i]["position"] == "GK")
+            raise NeedsConfirmation(f"You already have a goalkeeper ({mine}). Your rule is no second one until "
+                                    "you have a full starting XI.")
 
     # --- Actions: each one is saved ---
 

@@ -81,8 +81,9 @@ step 2. To force the choice, add `--anchor-gw 19`, and use the same option with 
 | `sync` | Reads new picks from the site and offers to record them |
 | `quit` | Stops. Every pick is already saved, so run `draft.py` again to resume. |
 
-Everything except `sync` works offline. The no-early-second-goalkeeper rule affects recommendations only: you can
-still type one.
+Everything except `sync` works offline. You are never recommended a second
+goalkeeper until your squad has a legal starting XI (at least 3 DEF, 2 MID and 1 FWD, 11 in
+total), and are asked to confirm if you enter one yourself.
 
 **`sync` is untested against a real draft**, because the site publishes nothing until the draft starts. It waits
 5 seconds at most and records nothing if anything looks wrong. Typing is the main method.

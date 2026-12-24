@@ -129,15 +129,20 @@ class DraftStore:
         if self.session.is_complete:
             self.session.write_results()
 
-    def pick(self, player_id, token, pick_number):
+    def pick(self, player_id, token, pick_number, confirmed=False):
+        """Raises NeedsConfirmation for an early second goalkeeper, unless confirmed."""
         self.check_current(token, pick_number)
+        if not confirmed:
+            self.session.check_early_goalkeeper(self.session.players[player_id]["position"])
         self.session.record(player_id)
         self._let_opponents_pick()
         self._after_change()
         self.changed()
 
-    def add_player(self, name, club, position, token, pick_number):
+    def add_player(self, name, club, position, token, pick_number, confirmed=False):
         self.check_current(token, pick_number)
+        if not confirmed:
+            self.session.check_early_goalkeeper(position)
         self.session.add_player(name.strip(), club, position)
         self._let_opponents_pick()
         self._after_change()

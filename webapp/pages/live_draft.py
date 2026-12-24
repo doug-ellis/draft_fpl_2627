@@ -48,6 +48,8 @@ def player_table(ns, players, session):
             action = ui.span(f"Taken: {taken_by[p['player_id']]}", class_="muted")
         elif p["position"] not in open_positions:
             action = ui.span(f"{p['position']} full", class_="muted")
+        elif session.is_early_goalkeeper(p["position"]):
+            action = pick_button(ns, p, "2nd GK", "btn btn-sm btn-outline-secondary")
         else:
             action = pick_button(ns, p, "Pick")
         rows.append(ui.tags.tr(
@@ -124,12 +126,20 @@ def page_server(input, output, session):
     ns = session.ns
     # Which order the real draft is waiting to have confirmed: None, "new" or "resume".
     confirming = reactive.value(None)
+    unconfirmed = reactive.value(None)  # the action to repeat if an early second goalkeeper is confirmed
     synced = reactive.value(None)  # (player IDs, token, pick number) waiting for confirmation
 
     def attempt(action, *args, **kwargs):
         """Runs a draft action and shows any refusal. Returns True if it worked."""
         try:
             action(*args, **kwargs)
+        except ds.NeedsConfirmation as e:
+            unconfirmed.set(lambda: action(*args, **kwargs, confirmed=True))
+            ui.modal_show(ui.modal(
+                str(e), title="Second goalkeeper already?", easy_close=True,
+                footer=ui.TagList(ui.modal_button("Cancel", class_="btn-primary"),
+                                  ui.input_action_button("gk_ok", "Record it anyway", class_="btn-outline-secondary"))))
+            return False
         except (ds.DraftError, ValueError, OSError) as e:
             ui.notification_show(str(e), type="error", duration=8)
             return False
@@ -420,6 +430,14 @@ def page_server(input, output, session):
                                  type="warning", duration=4)
         elif attempt(store.pick, matches[0]["player_id"], press["token"], int(press["number"])):
             await ready_for_next()
+
+    @reactive.effect
+    @reactive.event(input.gk_ok)
+    async def _():
+        ui.modal_remove()
+        if unconfirmed.get() and attempt(unconfirmed.get()):
+            await ready_for_next()
+        unconfirmed.set(None)
 
     @reactive.effect
     @reactive.event(input.undo)
