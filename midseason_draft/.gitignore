@@ -1,0 +1,5 @@
+outputs/forecast/
+outputs/draft_save*.json
+outputs/sync_response.json
+outputs/mock/
+*.tmp
