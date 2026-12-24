@@ -13,7 +13,7 @@ for folder in (WEBAPP_DIR, WEBAPP_DIR.parent / "transfer", WEBAPP_DIR.parent / "
     if str(folder) not in sys.path:
         sys.path.append(str(folder))
 
-from pages import live_draft, prepare_board, transfers
+from pages import data, live_draft, prepare_board, transfers
 
 
 @dataclass
@@ -27,7 +27,8 @@ class Page:
 PAGES = [
     Page("live_draft", "Draft", "Live draft", live_draft),
     Page("prepare_board", "Draft", "Prepare", prepare_board),
-    Page("transfers", "Transfers", "Overview", transfers),
+    Page("transfers", "Transfers", "This week", transfers),
+    Page("data", "Transfers", "Data", data),
 ]
 
 

@@ -5,7 +5,8 @@ from shiny import module, reactive, render, req, ui
 
 import draft_logic as logic
 import draft_session as ds
-from pages.prepare_board import forecast_info, job
+from jobs import job
+from pages.prepare_board import forecast_info
 from state import OWNERS, mock_order, store
 
 ROWS_SHOWN = 50
@@ -212,7 +213,7 @@ def page_server(input, output, session):
             class_="page")
 
     def ready_to_open():
-        if job.running:
+        if job.running and job.kind == "board":
             ui.notification_show("The board is being rebuilt. Wait for it to finish.", type="warning")
             return False
         return True

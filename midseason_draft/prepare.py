@@ -177,11 +177,9 @@ def load_codes_by_name(season_dir, last_gw):
     return codes
 
 
-def match_forecast(live_df, horizon_df, codes_by_name):
-    """Adds ros_points and no_forecast to the live players. Returns (df, report lines)."""
-    live_df = live_df.copy()
-    horizon_df = horizon_df.reset_index(drop=True)
-    points, fallback_weeks = logic.compute_ros_points(horizon_df)
+def match_rows(live_df, horizon_df, codes_by_name, points):
+    """Pairs forecast rows with live players: by name, then by code for names that changed.
+    `points` is only used in the report. Returns ({live index: forecast row}, report lines)."""
     report = []
 
     live_names = live_df["key"]
@@ -219,6 +217,15 @@ def match_forecast(live_df, horizon_df, codes_by_name):
         else:
             row_by_live[same_player.index[0]] = row
             report.append(label + f"matched to {same_player.iloc[0]['full_name']} by player code")
+    return row_by_live, report
+
+
+def match_forecast(live_df, horizon_df, codes_by_name):
+    """Adds ros_points and no_forecast to the live players. Returns (df, report lines)."""
+    live_df = live_df.copy()
+    horizon_df = horizon_df.reset_index(drop=True)
+    points, fallback_weeks = logic.compute_ros_points(horizon_df)
+    row_by_live, report = match_rows(live_df, horizon_df, codes_by_name, points)
 
     forecast_row = pd.Series(row_by_live, dtype="Int64").reindex(live_df.index)
     live_df["no_forecast"] = forecast_row.isna()

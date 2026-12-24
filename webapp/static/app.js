@@ -8,8 +8,7 @@
   document.addEventListener("click", function (event) {
     const button = event.target.closest("[data-event]");
     if (button) {
-      const { player, token, number } = button.dataset;
-      send(button.dataset.event, { player, token, number });
+      send(button.dataset.event, { ...button.dataset });
       return;
     }
     const copy = event.target.closest("[data-copy]");

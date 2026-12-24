@@ -1,6 +1,6 @@
 # Web app
 
-A local web page for the mid-season draft, with room for weekly transfer pages. From the repository root:
+A local web page for the mid-season draft and the weekly transfers. From the repository root:
 
 ```powershell
 python webapp/run.py
@@ -12,26 +12,48 @@ It opens http://127.0.0.1:8765, which only this computer can reach. Press Ctrl+C
 
 - **Live draft:** start a mock or the real draft. In the search box, Enter records the player if exactly one matches;
   otherwise click Pick. An empty Enter never records anything.
-- **Prepare:** rebuild the board, enter injuries and copy the watchlist. Scraping is still done from the command line:
-  see `midseason_draft/README.md`, which also has the draft-day timetable.
+- **Prepare:** rebuild the board, enter injuries and copy the watchlist. Scrape on the Data page first.
+  `midseason_draft/README.md` has the draft-day timetable.
 
 Every pick is saved to `midseason_draft/outputs/draft_save.json`. If the app stops, start it again and choose Resume,
 or carry on in the terminal with `python midseason_draft/draft.py`. Use only one of them at a time.
 
 Mock drafts are saved in `midseason_draft/outputs/mock/`. Starting a new mock replaces the last one.
 
+## Transfer pages
+
+**This week** lists, for each position, the best free agents to pick up and which of your players to consider dropping,
+side by side. You choose the moves, and enter them on the FPL site yourself.
+
+- The tables show predicted points for the next gameweek, before the fixture; adjusted points for each of the next 6,
+  which allow for the fixture and injuries; and transfers in from the main FPL game.
+- **Rank by** any of those. The default adds up the weeks before the redraft, because it resets every squad. Later weeks
+  are shown faded. "Consider dropping" means at least one free agent ranks higher.
+- **Click a player** for their latest matches, how the forecast is made up, and which teams might also want them.
+- Injuries use the game's news: a return date counts as out until then, and no return date as out throughout.
+- **Your plan:** press Add and Drop on two players in the same position, in either order. Dropping or adding the same
+  player twice makes the later move a backup. The plan is not saved: copy it before you close the page.
+- Ownership, waiver order and news are live, and refetched every 5 minutes or with Refresh. Forecasts come from
+  `transfer/outputs/predictions`.
+
+**Data** runs the scraper and the forecast (about 90 seconds each when tested), one job at a time. Each week, once the matches finish, press
+**Scrape, then forecast**. It is the same as `transfer/run_weekly_update.py`, and writes to the same places. The scraper
+only saves the gameweek that is live, so keep to the times shown.
+
+Closing the browser does not stop a job, but closing the app may.
+
 ## Adding a page
 
-1. Copy `pages/transfers.py` to `pages/<name>.py`, or build on `transfers.py` itself.
-2. For a new file, import it in `main.py` and add a line to `PAGES`:
+1. Create `pages/<name>.py`, starting from the example below.
+2. Import it in `main.py` and add a line to `PAGES`:
 
    ```python
-   Page("waivers", "Transfers", "Waivers", waivers),
+   Page("best_xi", "Transfers", "Best XI", best_xi),
    ```
 
 3. Restart the app.
 
-Anything in `transfer/` can be imported directly. This example replaces the contents of `pages/transfers.py` and
+Anything in `transfer/` can be imported directly. This example
 shows a best XI and a chart, as in the weekly notebook:
 
 ```python
@@ -50,7 +72,7 @@ OWNERS = {str(int(entry)): name for entry, name in get_owner_dict().items()}
 @module.ui
 def page_ui():
     return ui.div(
-        ui.h2("Transfers"),
+        ui.h2("Best XI"),
         ui.input_numeric("gw", "Gameweek", 17, min=2, max=38),
         ui.input_select("owner", "Owner", OWNERS, selected="14972"),
         ui.div(ui.h3("Best XI"), ui.output_data_frame("best_xi"), class_="panel"),
@@ -81,7 +103,7 @@ def page_server(input, output, session):
         return fig
 ```
 
-A page that calls a live API should do it once in a `@reactive.calc`, so changing a filter does not fetch it again.
+For live league data, use `league_data.live.get()`, which every page shares.
 
 ## Tests
 

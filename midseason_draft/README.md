@@ -6,7 +6,8 @@ It never logs in to the FPL site: you make every pick there yourself, and you ha
 Run every command from the repository root, in PowerShell.
 
 There is also a web version, with mock drafts: `python webapp/run.py` (see `webapp/README.md`). It can replace steps
-2-6 below. The terminal version is the backup, and either can resume the other's draft. Scraping is always done here.
+2-6 below. The terminal version is the backup, and either can resume the other's draft. Its Data page can
+also run the scraper for you.
 
 ## Before draft day: refresh the data
 
@@ -18,18 +19,20 @@ The scraper saves **only the gameweek that is live when it runs**, so GW17, 18 a
 | 18 | Wed 30 Dec, 22:15 | Fri 1 Jan, 18:30 |
 | 19 | Sun 3 Jan, 18:30 | the draft |
 
+Use **Scrape now** on the web app's Data page, which shows progress and these times, or run:
+
 ```powershell
 Push-Location transfer/outputs/scraped_data
 python ../../../../Fantasy-Premier-League/global_scraper.py
 Pop-Location
 ```
 
-It takes 10-20 minutes. Your weekly `python transfer/run_weekly_update.py --pred-gw N` runs the same scraper, so
+It took 80 seconds when tested, but allow more if the site is busy. Your weekly `python transfer/run_weekly_update.py --pred-gw N` runs the same scraper, so
 that counts too if you run it inside the window. Times can move if matches do.
 
 ## Draft day, in order
 
-1. **After the last match (about 18:30):** scrape GW19 with the commands above.
+1. **After the last match (about 18:30):** scrape GW19, on the Data page or with the commands above.
 2. **Build the board** (about 1-2 minutes):
 
    ```powershell

@@ -1,57 +1,18 @@
 """Rebuilding the board, injuries and the watchlist."""
 import asyncio
 import json
-import os
-import subprocess
-import sys
-import threading
 
 import pandas as pd
 from shiny import module, reactive, render, ui
 
 import draft_logic as logic
 import draft_session as ds
+from jobs import Step, job
 from state import store
 
 OVERRIDES_PATH = ds.BASE_DIR / "overrides.csv"
 OVERRIDE_COLS = ["player_id", "name", "games_missed", "ros_points", "note"]
 TOP_FLAGGED = 100
-
-
-# --- Running prepare.py ---
-
-class PrepareJob:
-    """One run of prepare.py at a time, whichever tab started it. A separate process, so
-    a crash or a stop there cannot affect a draft."""
-
-    def __init__(self):
-        self.lines = []
-        self.running = False
-        self.exit_code = None
-
-    def start(self, args):
-        if self.running:
-            return
-        self.running, self.exit_code, self.lines = True, None, []
-        threading.Thread(target=self._run, args=(args,), daemon=True).start()
-
-    def _run(self, args):
-        try:
-            env = {**os.environ, "PYTHONUNBUFFERED": "1", "PYTHONIOENCODING": "utf-8"}
-            process = subprocess.Popen([sys.executable, str(ds.BASE_DIR / "prepare.py"), *args], env=env,
-                                       stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, encoding="utf-8",
-                                       errors="replace")
-            for line in process.stdout:
-                self.lines.append(line.rstrip())
-            self.exit_code = process.wait()
-        except OSError as e:
-            self.lines.append(f"Could not run prepare.py: {e}")
-            self.exit_code = 1
-        finally:
-            self.running = False
-
-
-job = PrepareJob()
 
 
 def forecast_info():
@@ -96,8 +57,8 @@ def page_ui():
             ui.div(
                 ui.h3("Rebuild"),
                 ui.output_ui("forecast_status"),
-                ui.p("Scrape the latest gameweek first, from the command line (see midseason_draft/README.md). "
-                     "The scraper only saves the gameweek that is live when it runs.", class_="muted"),
+                ui.p("Scrape the latest gameweek on the Data page first. The scraper only saves the gameweek that is live "
+                     "when it runs.", class_="muted"),
                 ui.div(ui.input_action_button("check", "Check scraped data", class_="btn-outline-secondary"), class_="buttons"),
                 ui.output_ui("scraped"),
                 ui.input_select("anchor", "Forecast from", {
@@ -153,10 +114,9 @@ def page_server(input, output, session):
         if store.session is not None:
             ui.notification_show("The open mock draft keeps the old board. Start a new mock to use the new one.",
                                  type="warning", duration=8)
-        if job.running:
-            ui.notification_show("Already running.", type="warning")
+        if not job.start("board", [Step("Rebuilding the board", [ds.BASE_DIR / "prepare.py", *args])]):
+            ui.notification_show(f"{job.label} is still running. Wait for it to finish.", type="warning")
             return
-        job.start(args)
         polling.set(True)
 
     def refresh_args():
@@ -185,6 +145,8 @@ def page_server(input, output, session):
     def job_status():
         if polling.get() and job.running:
             reactive.invalidate_later(0.5)
+        if job.kind != "board":
+            return ui.p(f"{job.label} is running on the Data page.", class_="muted") if job.running else None
         text = "\n".join(job.lines)
         if job.running:
             heading = ui.p("Running prepare.py...", class_="hint")
