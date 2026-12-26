@@ -27,10 +27,17 @@ def _build_model(model_func, params=None):
     merged_params = {**_DEFAULT_PARAMS[model_func], **(params or {})}
     return model_func(**merged_params)
 
-def create_model(training_df, features, model_func, test, random_state=42, model_params=None, min_spread=0):
+def fit_scaler(X, min_spread, ignored):
+    scaler = StandardScaler().fit(X)
+    # Dividing by infinity makes a feature 0 for everyone, so it cannot affect the forecast.
+    scaler.scale_[(scaler.scale_ < min_spread) | X.columns.isin(ignored)] = float('inf')
+    return scaler
+
+def create_model(training_df, features, model_func, test, random_state=42, model_params=None, min_spread=0, ignored=None):
     """min_spread: ignore features whose standard deviation in training is below this. Scaling
     divides by it, so an almost constant feature can turn a tiny weight into a huge forecast
-    for the first player with a normal value."""
+    for the first player with a normal value.
+    ignored: position -> features to leave out of that position's model."""
     model_dict = {}
     metrics_dict = {}
     scaler_dict = {}
@@ -39,12 +46,11 @@ def create_model(training_df, features, model_func, test, random_state=42, model
         training_df_pos = training_df.query('position==@pos').dropna(subset=features + ['total_points_nw']).copy()
         X = training_df_pos[features].copy()
         y = training_df_pos['total_points_nw']
-        scaler = StandardScaler()
+        ignored_pos = (ignored or {}).get(pos, [])
 
         if test is True:
             X_train, X_test, y_train, y_test = train_test_split(X, y, test_size=0.3, random_state=random_state)
-            scaler.fit(X_train)
-            scaler.scale_[scaler.scale_ < min_spread] = float('inf')  # scales to 0 for everyone
+            scaler = fit_scaler(X_train, min_spread, ignored_pos)
             X_train_scaled = scaler.transform(X_train)
             X_test_scaled = scaler.transform(X_test)
             model_dict[pos] = model.fit(X_train_scaled, y_train)
@@ -60,8 +66,7 @@ def create_model(training_df, features, model_func, test, random_state=42, model
                 'y_test': y_test,
             }
         else:
-            scaler.fit(X)
-            scaler.scale_[scaler.scale_ < min_spread] = float('inf')  # scales to 0 for everyone
+            scaler = fit_scaler(X, min_spread, ignored_pos)
             X_scaled = scaler.transform(X)
             model_dict[pos] = model.fit(X_scaled, y)
             metrics_dict[pos] = None

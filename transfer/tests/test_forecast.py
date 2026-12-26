@@ -212,19 +212,21 @@ def test_unmatched_and_duplicate_names_count_as_no_transfers(capsys):
     assert "2 regular players" in capsys.readouterr().out
 
 
-def test_almost_constant_feature_cannot_swamp_a_forecast():
-    """A goalkeeper's red card: all but absent from the training rows, then a normal value."""
+@pytest.mark.parametrize("stat, scale, position, ignored", [
+    ("own_goals", 100_000, "GK", True),  # almost constant in training
+    ("red_cards", 1, "GK", True),
+    ("red_cards", 1, "DEF", False),
+])
+def test_rare_events_cannot_swamp_a_forecast(stat, scale, position, ignored):
     training_df = pd.concat([make_season(year, 18) for year in (24, 25)], ignore_index=True)
     training_df = training_df.rename(columns={"total_points": "total_points_nw"}).assign(
         ewma_total_points=1.0, ewma_team_goals=1.0, ewma_team_points=1.0, ewma_team_goals_nw_opponent=1.0,
-        ewma_team_points_nw_opponent=1.0, sell=0.0, buy=0.0, year=2025)
-    training_df["red_cards"] = training_df["total_points_nw"] / 100_000
-    features, model_dict, scaler_dict = predict.fit_light_model(
-        training_df, predict.get_features() + predict.TRANSFER_FEATURES, "elasticnet")
-    club = training_df.head(len(SQUAD))  # the goalkeeper is first
-    forecast = lambda df: predict.predict_scores(df.copy(), features, model_dict, scaler_dict)["predicted_points"].iloc[0]
-    before = forecast(club)
-    assert forecast(club.assign(red_cards=0.6)) == before and abs(before) < 20
+        ewma_team_points_nw_opponent=1.0, sell=0.0, buy=0.0)
+    training_df[stat] = training_df["total_points_nw"] / scale
+    fitted = predict.fit_light_model(training_df, predict.get_features() + predict.TRANSFER_FEATURES, "elasticnet")
+    club = training_df.head(len(SQUAD))
+    forecast = lambda df: predict.predict_scores(df.copy(), *fitted)["predicted_points"].iloc[SQUAD.index(position)]
+    assert (forecast(club.assign(**{stat: 0.6})) == forecast(club)) == ignored
 
 
 # --- Two-speed ---

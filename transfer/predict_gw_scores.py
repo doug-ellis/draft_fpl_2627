@@ -115,9 +115,9 @@ def train_full_model(training_df, features, prediction_df, model_func):
     return pred_df
 
 def get_light_settings(model_name):
-    # min_spread matters for goalkeepers' red cards, which have all but faded from the training
-    # rows. Without it, a keeper who had just been sent off was forecast 440 points.
-    return {'model_params': LIGHT_MODEL_PARAMS.get(model_name), 'min_spread': 0.001}
+    # Goalkeepers are sent off too rarely to learn from: the model took a red card as a good
+    # sign, and in one case forecast 440 points. min_spread guards against other rare events.
+    return {'model_params': LIGHT_MODEL_PARAMS.get(model_name), 'min_spread': 0.001, 'ignored': {'GK': ['red_cards']}}
 
 def fit_light_model(training_df, features, model_name):
     """A model with a lighter penalty than the single-speed one: (features, model_dict, scaler_dict)."""

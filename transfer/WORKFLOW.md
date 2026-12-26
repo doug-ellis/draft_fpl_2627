@@ -30,6 +30,7 @@ Optional flags:
   for the real opponent and venue, `predicted_points` is the same forecast against an average
   opponent on neutral ground, and `fixture_diff_index` is the first divided by the second (1 if
   `predicted_points` is below 0.1). The features are in `two_speed.py`.
+  Goalkeepers' red cards are ignored, because there are too few to learn from.
 - **`single`** is the earlier model, with one memory length for everything. `--alpha` (0.6),
   `--rolling-gws` (4), `--avg-type` (`ewma`) and `--fixture-weight` (0.5) only work with it.
   `--fixture-weight` is how much of the fixture adjustment to apply. That adjustment is a
