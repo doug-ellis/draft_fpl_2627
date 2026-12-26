@@ -363,11 +363,15 @@ def get_fixture_diff_index(fpl_points_by_team):
     
     return fpl_points_by_team
 
-def integrate_fixture_diff_index(pred_df, fixture_diff_index):
+def integrate_fixture_diff_index(pred_df, fixture_diff_index, weight=0.5):
+    """weight: how much of the fixture adjustment to use, from 0 (none) to 1 (all of it).
+    The multipliers rest on about 10 noisy games, so by default only half is applied. The
+    saved fixture_diff_index is the multiplier actually used."""
     fixture_diff_index_multiplier = fixture_diff_index[[f'fixture_diff_{pos}_multiplier' for pos in ['GK', 'DEF', 'MID', 'FWD']]]
     fixture_diff_index_multiplier = fixture_diff_index_multiplier.rename(columns={f'fixture_diff_{pos}_multiplier': pos for pos in ['GK', 'DEF', 'MID', 'FWD']})
     fixture_diff_index_multiplier_melt = fixture_diff_index_multiplier.reset_index().drop(
         ['gw', 'opponent_team'], axis=1).melt(id_vars='team', var_name='position', value_name='fixture_diff_index')
     pred_df = pred_df.merge(fixture_diff_index_multiplier_melt, on=['team', 'position'], how='left')
+    pred_df['fixture_diff_index'] = 1 + weight * (pred_df['fixture_diff_index'] - 1)
     pred_df['predicted_points_adj'] = pred_df['predicted_points'] * pred_df['fixture_diff_index']
     return pred_df

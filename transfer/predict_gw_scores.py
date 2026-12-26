@@ -176,6 +176,7 @@ def parse_args():
     parser.add_argument("--rolling-gws", type=int, default=4, help="Rolling window size if using rolling averaging.")
     parser.add_argument("--avg-type", choices=["rolling", "ewma"], default="ewma", help="Feature averaging strategy.")
     parser.add_argument("--model", choices=["elasticnet", "ridge", "lasso", "linear", "xgboost"], default="elasticnet", help="Model family.")
+    parser.add_argument("--fixture-weight", type=float, default=0.5, help="How much of the fixture adjustment to apply: 0 is none, 1 is the full 0.5-1.5 multiplier.")
     parser.add_argument("--league-id", type=int, default=3875, help="Draft league ID for ownership pull.")
     parser.add_argument("--output-dir", default="outputs", help="Output folder under transfer/ unless absolute path is provided.")
     parser.add_argument("--skip-eval", action="store_true", help="Skip train/test RMSE printout.")
@@ -296,7 +297,7 @@ def main():
         fpl_points_by_team = attach_target_week_points_by_team(
             points_scored_rolled_gw, points_conceded_rolled_gw, target_gw, args.pred_year)
         fixture_diff_index = get_fixture_diff_index(fpl_points_by_team)
-        pred_df = integrate_fixture_diff_index(pred_df, fixture_diff_index)
+        pred_df = integrate_fixture_diff_index(pred_df, fixture_diff_index, args.fixture_weight)
 
         pred_df_simple = pred_df[['full_name', 'position', 'team', 'predicted_points', 'predicted_points_adj', 'fixture_diff_index', 'owner']]
         pred_df.to_csv(prediction_output_dir / f"predicted_gw{target_gw}.csv", index=False)

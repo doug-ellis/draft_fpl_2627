@@ -22,6 +22,13 @@ Optional flags:
 - `--end-gw <gw>` — last gameweek to forecast (inclusive). Omit for auto-detected end of season.
 - `--skip-eval`
 
+`transfer/predict_gw_scores.py` also takes `--fixture-weight <0-1>` (default `0.5`): how much
+of the fixture adjustment to apply. The adjustment is a multiplier from 0.5 to 1.5 based on
+the opponent's last 10 games. That is noisy, so by default only half of it is used, and it
+moves a forecast by at most 25%. `1` applies all of it and `0` none. `fixture_diff_index` in
+the prediction files is the multiplier actually used, while the `fixture_difficulty` files
+keep the full one. The mid-season draft board always uses `1.0`.
+
 **Methodology**: a player's "current form" feature snapshot (EWMA/rolling stats) is
 built once, anchored to the last real played gameweek (`--pred-gw`), and held constant
 across the whole horizon — there's no real match data yet for future weeks to
