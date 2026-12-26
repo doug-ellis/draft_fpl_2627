@@ -97,17 +97,26 @@ def find_forecast(gw, predictions_dir=PREDICTIONS_DIR):
     return max(found)
 
 
-def weekly_points(horizon_df, gws, before_fixtures=False):
-    """Fixture-adjusted forecast per week, falling back to the unadjusted one where it is blank."""
-    if before_fixtures:
-        columns = {gw: horizon_df[f"gw{gw}_predicted_points"] for gw in gws if f"gw{gw}_predicted_points" in horizon_df}
-        return pd.DataFrame(columns, index=horizon_df.index).fillna(0.0)
+def weekly_points(horizon_df, gws, before_fixtures=False, no_transfers=False):
+    """Fixture-adjusted forecast per week, falling back to the unadjusted one where it is blank.
+    no_transfers: use the forecast that ignores FPL transfers, for the week that has one."""
     columns = {}
     for gw in gws:
-        adj = f"gw{gw}_predicted_points_adj"
-        if adj in horizon_df:
-            columns[gw] = horizon_df[adj].fillna(horizon_df[f"gw{gw}_predicted_points"])
+        base, adj = f"gw{gw}_predicted_points", f"gw{gw}_predicted_points_adj"
+        if no_transfers and f"{base}_no_transfers" in horizon_df:
+            base, adj = f"{base}_no_transfers", f"{adj}_no_transfers"
+        if before_fixtures and base in horizon_df:
+            columns[gw] = horizon_df[base]
+        elif not before_fixtures and adj in horizon_df:
+            columns[gw] = horizon_df[adj].fillna(horizon_df[base])
     return pd.DataFrame(columns, index=horizon_df.index).fillna(0.0)
+
+
+def read_transfers_time(horizon_df):
+    """When the transfers in the forecast were fetched, or None if it has none."""
+    if "transfers_fetched_at" not in horizon_df or horizon_df.empty:
+        return None
+    return parse_time(horizon_df["transfers_fetched_at"].iloc[0])
 
 
 # --- This season's matches ---
@@ -158,6 +167,7 @@ class Week:
     moves: list  # recent accepted transactions, latest first
     forecast_gw: int
     forecast_time: datetime
+    transfers_time: datetime | None  # when the FPL transfers in this week's forecast were fetched
     stats_gw: int | None  # the latest gameweek in the scraped stats
     notes: list
 
@@ -213,6 +223,10 @@ def build_week(raw, now=None, predictions_dir=PREDICTIONS_DIR, codes_by_name=Non
     horizon_df = pd.read_csv(path)
     points = weekly_points(horizon_df, range(gw, LAST_GW + 1))
     before_fixtures = weekly_points(horizon_df, range(gw, LAST_GW + 1), before_fixtures=True)
+    # Anyone with a doubt is already marked down by their chance of playing. They are usually being
+    # sold too, so counting transfers as well would mark them down twice.
+    doubt_points = weekly_points(horizon_df, range(gw, LAST_GW + 1), no_transfers=True)
+    doubt_before_fixtures = weekly_points(horizon_df, range(gw, LAST_GW + 1), before_fixtures=True, no_transfers=True)
     season_dir = season_dir or prepare.SEASON_DIR
     live_df = prepare.build_live_players(raw["bootstrap"])
     if codes_by_name is None:
@@ -229,7 +243,8 @@ def build_week(raw, now=None, predictions_dir=PREDICTIONS_DIR, codes_by_name=Non
     players = {}
     for i, p in zip(live_df.index, live_df.to_dict("records")):
         row = row_by_live.get(i)
-        forecast = points.loc[row].to_dict() if row is not None else {}
+        fit = p["status"] == "a"
+        forecast = (points if fit else doubt_points).loc[row].to_dict() if row is not None else {}
         match_dates = {g: dates.get((p["club"], g)) for g in gws}
         playing = tl.availability(p["status"], chances[p["player_id"]], p["news"], match_dates, now.date())
         ownership = status_by_id.get(p["player_id"], {})
@@ -240,7 +255,8 @@ def build_week(raw, now=None, predictions_dir=PREDICTIONS_DIR, codes_by_name=Non
             "no_forecast": row is None,
             "availability": playing,
             "points": {g: forecast.get(g, 0.0) * playing[g] for g in gws},
-            "before_fixtures": before_fixtures.loc[row].to_dict() if row is not None else {},
+            "before_fixtures": (before_fixtures if fit else doubt_before_fixtures).loc[row].to_dict()
+            if row is not None else {},
             "matches": matches.get(p["code"], []),
             "transfers_in": transfers_in.get(p["code"]),
         }
@@ -284,6 +300,7 @@ def build_week(raw, now=None, predictions_dir=PREDICTIONS_DIR, codes_by_name=Non
         waivers_open=now < waivers_time and not raw["game"]["waivers_processed"],
         players=players, squads=squads, waiver_order=waiver_order, opponent=opponent, fixtures=fixtures, moves=moves,
         forecast_gw=forecast_gw, forecast_time=datetime.fromtimestamp(path.stat().st_mtime, timezone.utc),
+        transfers_time=read_transfers_time(horizon_df) if forecast_gw == gw else None,
         stats_gw=stats_gw, notes=notes)
 
 

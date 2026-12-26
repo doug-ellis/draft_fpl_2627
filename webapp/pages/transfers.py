@@ -88,6 +88,18 @@ def fixture_strip(week, club, gws):
     return ui.span(*cells, class_="fixtures")
 
 
+def transfers_text(week):
+    """Whether the forecast counts this week's FPL transfers, and when to rerun it."""
+    if week.forecast_gw != week.gw:
+        return None  # a note already asks for a new forecast
+    text = (f"The GW{week.gw} forecast counts FPL transfers up to {when(week.transfers_time)}." if week.transfers_time
+            else f"The GW{week.gw} forecast does not count FPL transfers.")
+    if week.waivers_open:
+        text += (" Transfers build up until the deadline, so make the forecast again on the Data page shortly before "
+                 "waivers close. It does not need a new scrape.")
+    return text
+
+
 def weeks_text(gws):
     return f"GW{gws[0]}" if len(gws) == 1 else f"GW{gws[0]}-{gws[-1]}"
 
@@ -207,7 +219,9 @@ def page_server(input, output, session):
         if ld.live.error:
             age = int((now.timestamp() - ld.live.fetched_at) / 60)
             notes.insert(0, ui.div(f"The FPL site could not be reached. Showing data from {age} minutes ago.", class_="notice"))
-        return ui.div(ui.h2(f"Gameweek {state.gw} transfers"), ui.div(*facts, class_="facts"), *notes)
+        transfers = transfers_text(state)
+        return ui.div(ui.h2(f"Gameweek {state.gw} transfers"), ui.div(*facts, class_="facts"),
+                      ui.p(transfers, class_="muted") if transfers else None, *notes)
 
     # --- Players, by position ---
 

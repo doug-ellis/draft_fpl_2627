@@ -1,4 +1,5 @@
 import argparse
+from datetime import datetime, timezone
 from pathlib import Path
 
 import pandas as pd
@@ -19,9 +20,15 @@ from wrangle_data_funcs import (
     get_fixture_diff_index,
     get_fpl_points_by_team,
     get_rolling_df,
+    get_transfer_features,
     integrate_fixture_diff_index,
     lag_data_for_training,
 )
+
+CLASSIC_BOOTSTRAP_URL = 'https://fantasy.premierleague.com/api/bootstrap-static/'
+TRANSFER_FEATURES = ['sell', 'buy']
+# Settings for the first-week model, which has the transfer features. Models not listed keep their defaults.
+TRANSFER_MODEL_PARAMS = {'elasticnet': {'alpha': 0.02, 'l1_ratio': 0.5}}
 
 def get_training_df(training_years, n_gws, avg_type, alpha=0.3, rolling_gws=4):
     training_dfs = []
@@ -48,7 +55,12 @@ def build_prediction_snapshot(year, anchor_gw, avg_type, alpha=0.3, rolling_gws=
     elif avg_type=='rolling':
         full_df = get_rolling_df(year, anchor_gw-1, rolling_gws).drop(['ewma_team_goals_nw_opponent', 'ewma_team_points_nw_opponent'], axis=1)
 
-    full_df = full_df.query(f'gw<={anchor_gw-1}')
+    return take_snapshot(full_df, anchor_gw)
+
+def take_snapshot(full_df, anchor_gw):
+    """Each player's and each team's latest row before anchor_gw."""
+    # Last week's transfers say nothing about the week being forecast.
+    full_df = full_df.query(f'gw<={anchor_gw-1}').drop(columns=['sell_gw', 'buy_gw'])
 
     # Teams can blank in anchor_gw-1; keep each player's latest available snapshot up to anchor_gw-1.
     prediction_snapshot = (
@@ -70,11 +82,13 @@ def build_prediction_snapshot(year, anchor_gw, avg_type, alpha=0.3, rolling_gws=
     )
     return prediction_snapshot, opp_team_df
 
-def attach_target_week(prediction_snapshot, opp_team_df, target_gw, year):
+def attach_target_week(prediction_snapshot, opp_team_df, target_gw, year, fixture_dict=None):
     """Cheap per-week step: attaches target_gw's fixture/opponent onto the fixed
-    anchor snapshot (the FPL API already knows the full season's schedule in advance)."""
+    anchor snapshot (the FPL API already knows the full season's schedule in advance).
+    Pass fixture_dict for a past season, which the API no longer has."""
     prediction_df = prediction_snapshot.copy()
-    fixture_dict = get_fixture_dict(target_gw, year)
+    if fixture_dict is None:
+        fixture_dict = get_fixture_dict(target_gw, year)
     prediction_df['team_name_nw_opponent'] = prediction_df['team'].map(fixture_dict)
     prediction_df = prediction_df.merge(opp_team_df, left_on='team_name_nw_opponent', right_on='team', suffixes=('', '_nw_opponent'))
     return prediction_df
@@ -94,6 +108,16 @@ def train_full_model(training_df, features, prediction_df, model_func):
     model_dict, _, scaler_dict = create_model(training_df, features, model_func, test=False)
     pred_df = predict_scores(prediction_df.dropna(subset=features).copy(), features, model_dict, scaler_dict)
     return pred_df
+
+def fit_first_week_model(training_df, model_name):
+    """The model with the transfer features: (features, model_dict, scaler_dict)."""
+    features = get_features() + TRANSFER_FEATURES
+    # min_spread matters for goalkeepers' red cards, which have all but faded from the training
+    # rows. Without it, a keeper who had just been sent off was forecast 440 points.
+    model_dict, _, scaler_dict = create_model(
+        training_df, features, get_model_func(model_name), test=False,
+        model_params=TRANSFER_MODEL_PARAMS.get(model_name), min_spread=0.001)
+    return features, model_dict, scaler_dict
 
 def build_retry_session(total_retries=3, backoff_factor=0.5):
     retry = Retry(
@@ -143,6 +167,38 @@ def merge_ownership_data(pred_df, league_id, session):
     ownership_df_to_merge, _events = fetch_ownership_and_bootstrap(league_id, session)
     return merge_ownership(pred_df, ownership_df_to_merge)
 
+def fetch_live_transfers(pred_gw, session):
+    """This week's transfers in the classic game: (full_name, sell and buy per player, time
+    fetched in UTC), or None with a warning if they cannot be used for pred_gw."""
+    try:
+        response = session.get(CLASSIC_BOOTSTRAP_URL, timeout=20)
+        response.raise_for_status()
+        bootstrap = response.json()
+        next_gw = next((e['id'] for e in bootstrap['events'] if e['is_next']), None)
+        if next_gw != pred_gw:
+            print(f"WARNING: transfers NOT used. The site only has them for the next deadline (GW{next_gw}), not GW{pred_gw}.")
+            return None
+        players_df = pd.DataFrame(bootstrap['elements'])
+        managers = bootstrap['total_players']
+        sell, buy = get_transfer_features(
+            pd.to_numeric(players_df['transfers_in_event']), pd.to_numeric(players_df['transfers_out_event']),
+            pd.to_numeric(players_df['selected_by_percent']) / 100 * managers, managers)
+        names = combine_names(players_df['first_name'], players_df['second_name']).apply(clean_name)
+    except (requests.RequestException, KeyError, TypeError, ValueError) as e:
+        print(f"WARNING: transfers NOT used. They could not be fetched ({type(e).__name__}: {e}).")
+        return None
+    transfers_df = pd.DataFrame({'full_name': names, 'sell': sell, 'buy': buy})
+    return transfers_df, datetime.now(timezone.utc)
+
+def attach_transfers(prediction_df, transfers_df):
+    """Adds sell and buy by cleaned name. A player without a unique match gets 0 for both."""
+    transfers_df = transfers_df.drop_duplicates('full_name', keep=False)
+    prediction_df = prediction_df.merge(transfers_df, on='full_name', how='left')
+    unmatched = prediction_df[prediction_df['sell'].isna() & (prediction_df['minutes'] >= 30)]
+    print(f"Transfers: {len(unmatched)} regular players (30+ recent minutes) not matched"
+          + (f", so counted as 0: {', '.join(unmatched['full_name'])}" if len(unmatched) else "."))
+    return prediction_df.fillna({'sell': 0, 'buy': 0})
+
 def get_end_of_season_gw(events):
     """events: the 'events' field from the draft bootstrap-static response, a dict
     shaped {"current": N, "data": [...]} (NOT a bare list, unlike classic FPL's
@@ -177,6 +233,7 @@ def parse_args():
     parser.add_argument("--avg-type", choices=["rolling", "ewma"], default="ewma", help="Feature averaging strategy.")
     parser.add_argument("--model", choices=["elasticnet", "ridge", "lasso", "linear", "xgboost"], default="elasticnet", help="Model family.")
     parser.add_argument("--fixture-weight", type=float, default=0.5, help="How much of the fixture adjustment to apply: 0 is none, 1 is the full 0.5-1.5 multiplier.")
+    parser.add_argument("--transfers", choices=["on", "off"], default="on", help="Use this week's transfers in the classic game for the first gameweek of the forecast. Needs --pred-gw to be the next deadline.")
     parser.add_argument("--league-id", type=int, default=3875, help="Draft league ID for ownership pull.")
     parser.add_argument("--output-dir", default="outputs", help="Output folder under transfer/ unless absolute path is provided.")
     parser.add_argument("--skip-eval", action="store_true", help="Skip train/test RMSE printout.")
@@ -281,6 +338,14 @@ def main():
         args.pred_year, args.pred_gw, n_gws=10)
     ownership_df_to_merge, events = fetch_ownership_and_bootstrap(args.league_id, session)
 
+    # Transfers improve the next gameweek but not later ones, so the first week has its own model.
+    live_transfers = fetch_live_transfers(args.pred_gw, session) if args.transfers == "on" else None
+    if live_transfers is not None:
+        transfers_df, transfers_fetched_at = live_transfers
+        first_features, first_model_dict, first_scaler_dict = fit_first_week_model(training_df, args.model)
+    else:
+        first_features, first_model_dict, first_scaler_dict = features, model_dict, scaler_dict
+
     end_gw = args.end_gw if args.end_gw is not None else get_end_of_season_gw(events)
     if end_gw < args.pred_gw:
         raise ValueError(f"--end-gw ({end_gw}) is before --pred-gw ({args.pred_gw}).")
@@ -292,12 +357,20 @@ def main():
     for target_gw in horizon_gws:
         prediction_df = attach_target_week(prediction_snapshot, opp_team_df, target_gw, args.pred_year)
         pred_df = predict_scores(prediction_df.dropna(subset=features).copy(), features, model_dict, scaler_dict)
+        with_transfers = live_transfers is not None and target_gw == args.pred_gw
+        if with_transfers:
+            pred_df['predicted_points_no_transfers'] = pred_df['predicted_points']
+            pred_df = attach_transfers(pred_df, transfers_df)
+            pred_df = predict_scores(pred_df, first_features, first_model_dict, first_scaler_dict)
         pred_df = merge_ownership(pred_df, ownership_df_to_merge)
 
         fpl_points_by_team = attach_target_week_points_by_team(
             points_scored_rolled_gw, points_conceded_rolled_gw, target_gw, args.pred_year)
         fixture_diff_index = get_fixture_diff_index(fpl_points_by_team)
         pred_df = integrate_fixture_diff_index(pred_df, fixture_diff_index, args.fixture_weight)
+        if with_transfers:
+            pred_df['predicted_points_adj_no_transfers'] = pred_df['predicted_points_no_transfers'] * pred_df['fixture_diff_index']
+            first_week_df = pred_df
 
         pred_df_simple = pred_df[['full_name', 'position', 'team', 'predicted_points', 'predicted_points_adj', 'fixture_diff_index', 'owner']]
         pred_df.to_csv(prediction_output_dir / f"predicted_gw{target_gw}.csv", index=False)
@@ -310,7 +383,7 @@ def main():
         # horizon is built from.
         if target_gw == args.pred_gw:
             try:
-                contributions_df = compute_feature_contributions(pred_df, features, model_dict, scaler_dict)
+                contributions_df = compute_feature_contributions(pred_df, first_features, first_model_dict, first_scaler_dict)
                 contributions_path = contributions_output_dir / f"feature_contributions_gw{target_gw}.csv"
                 contributions_df.to_csv(contributions_path)
             except TypeError as e:
@@ -319,10 +392,16 @@ def main():
         simple_frames[target_gw] = pred_df_simple
 
     horizon_df = build_horizon_summary(simple_frames, horizon_gws)
+    if live_transfers is not None:
+        extra_cols = ['predicted_points_no_transfers', 'predicted_points_adj_no_transfers', *TRANSFER_FEATURES]
+        horizon_df = horizon_df.join(first_week_df.set_index('full_name')[extra_cols].add_prefix(f'gw{args.pred_gw}_'), on='full_name')
+        horizon_df['transfers_fetched_at'] = transfers_fetched_at.isoformat(timespec='seconds')
     horizon_df.to_csv(
         prediction_output_dir / f"predicted_horizon_gw{horizon_gws[0]}_to_{horizon_gws[-1]}.csv", index=False)
 
     print(f"\nForecast {len(horizon_gws)} gameweek(s): {horizon_gws[0]} to {horizon_gws[-1]}.")
+    if live_transfers is not None:
+        print(f"GW{args.pred_gw} includes transfers up to {transfers_fetched_at.astimezone():%a %d %b, %H:%M}.")
     if contributions_path is not None:
         print(f"Feature contributions for GW{args.pred_gw}: {contributions_path}")
 

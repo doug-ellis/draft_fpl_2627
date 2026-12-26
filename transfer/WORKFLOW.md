@@ -29,6 +29,22 @@ moves a forecast by at most 25%. `1` applies all of it and `0` none. `fixture_di
 the prediction files is the multiplier actually used, while the `fixture_difficulty` files
 keep the full one. The mid-season draft board always uses `1.0`.
 
+`--transfers on|off` (default `on`): use this week's transfers in the classic FPL game for the
+**first gameweek only**. Heavy selling is an early sign of injury or being dropped. That week
+gets its own model, with two extra features: `sell` and `buy`, the net transfers as a share of
+the player's owners, each from 0 to 0.5. Later weeks do not use them, because in testing they
+made those slightly worse.
+
+- The site only has transfers for the next deadline. For any other `--pred-gw`, or if the
+  request fails, the forecast prints a warning and leaves them out.
+- Transfers build up until the deadline, so rerun the forecast shortly before waivers close.
+  It does not need a new scrape (`--skip-scrape` in `run_weekly_update.py`).
+- The horizon file also gets `gw<N>_sell`, `gw<N>_buy`, `transfers_fetched_at`, and
+  `gw<N>_predicted_points_no_transfers` and `gw<N>_predicted_points_adj_no_transfers`. The web
+  app uses the last two for players with a doubt, who are already marked down by their chance
+  of playing.
+- The mid-season draft board always uses `off`.
+
 **Methodology**: a player's "current form" feature snapshot (EWMA/rolling stats) is
 built once, anchored to the last real played gameweek (`--pred-gw`), and held constant
 across the whole horizon — there's no real match data yet for future weeks to
@@ -154,6 +170,18 @@ Try the home-advantage flag (also not in the default feature list yet):
 ```powershell
 python transfer/evaluate_model.py --extra-features was_home --show-importance
 ```
+
+### Backtest
+
+`evaluate_model.py` splits rows at random, which mixes weeks of the same season into training
+and testing. `backtest.py` holds out each season in turn and forecasts GW9-38 of it using only
+earlier matches. It takes under a minute and writes no files:
+
+```powershell
+python transfer/backtest.py
+```
+
+It uses every transfer up to the deadline, so a forecast made earlier in the week gains less.
 
 ## 4) Tuning Hyperparameters
 

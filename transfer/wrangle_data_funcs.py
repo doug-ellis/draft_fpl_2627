@@ -157,6 +157,25 @@ def add_team_strength_features(gw_df, year):
 
     return gw_df
 
+def get_transfer_features(transfers_in, transfers_out, owners, managers):
+    """(sell, buy): net transfers as a share of the player's owners before this week's
+    transfers, each from 0 to 0.5. Heavy selling is an early sign of injury or being
+    dropped. The 0.001 * managers term keeps players with very few owners from getting
+    extreme values. Both are 0 where the data is missing."""
+    net_in = transfers_in - transfers_out
+    before = (owners - net_in).clip(lower=0)
+    rate = (net_in / (before + 0.001 * managers)).clip(-0.5, 0.5).fillna(0)
+    return (-rate).clip(lower=0), rate.clip(lower=0)
+
+def add_transfer_features(gw_df):
+    """Adds each row's own-gameweek transfers as sell_gw and buy_gw."""
+    # A double gameweek repeats a player's figures on each row, so count them once.
+    # Every manager has 15 players.
+    managers = gw_df.drop_duplicates(['gw', 'element']).groupby('gw')['selected'].sum() / 15
+    gw_df['sell_gw'], gw_df['buy_gw'] = get_transfer_features(
+        gw_df['transfers_in'], gw_df['transfers_out'], gw_df['selected'], gw_df['gw'].map(managers))
+    return gw_df
+
 def merge_ewma_dfs(ewma_gw_df_players, ewma_gw_df_teams, year):
     teamcode_dict = get_teamcodes(year)
     ewma_gw_df_players['opponent_team_name'] = ewma_gw_df_players['opponent_team'].map(teamcode_dict)
@@ -182,6 +201,7 @@ def get_ewma_df(year, gw, ewma_alpha):
 
     gw_df['full_name'] = gw_df['name'].apply(clean_name)
     gw_df = add_team_strength_features(gw_df, year)
+    gw_df = add_transfer_features(gw_df)
     # Normalize was_home to a clean 0/1 int so it can be carried through as its own
     # feature (home advantage is a real effect, currently not otherwise exposed).
     gw_df['was_home'] = get_was_home_bool(gw_df).astype(int)
@@ -199,7 +219,7 @@ def get_ewma_df(year, gw, ewma_alpha):
     # per-gw stats, so they're carried through unmodified rather than EWMA'd/rolled.
     strength_cols = ['team_strength_attack', 'team_strength_defence', 'team_strength_overall',
                       'opponent_strength_attack', 'opponent_strength_defence', 'opponent_strength_overall']
-    merge_cols_players = ['full_name', 'gw', 'total_points', 'position', 'team', 'opponent_team', 'was_home'] + strength_cols
+    merge_cols_players = ['full_name', 'gw', 'total_points', 'position', 'team', 'opponent_team', 'was_home', 'sell_gw', 'buy_gw'] + strength_cols
     ewma_gw_df_players = ewma(gw_df, 'full_name', player_value_cols, ewma_alpha, {'total_points': 'ewma_total_points'}, merge_cols_players)
 
     gw_df_teams = get_teams_df(gw_df)
@@ -216,6 +236,7 @@ def get_rolling_df(year, gw, rolling_gws):
 
     gw_df['full_name'] = gw_df['name'].apply(clean_name)
     gw_df = add_team_strength_features(gw_df, year)
+    gw_df = add_transfer_features(gw_df)
     # Normalize was_home to a clean 0/1 int so it can be carried through as its own
     # feature (home advantage is a real effect, currently not otherwise exposed).
     gw_df['was_home'] = get_was_home_bool(gw_df).astype(int)
@@ -233,7 +254,7 @@ def get_rolling_df(year, gw, rolling_gws):
     # per-gw stats, so they're carried through unmodified rather than EWMA'd/rolled.
     strength_cols = ['team_strength_attack', 'team_strength_defence', 'team_strength_overall',
                       'opponent_strength_attack', 'opponent_strength_defence', 'opponent_strength_overall']
-    merge_cols_players = ['full_name', 'gw', 'total_points', 'position', 'team', 'opponent_team', 'was_home'] + strength_cols
+    merge_cols_players = ['full_name', 'gw', 'total_points', 'position', 'team', 'opponent_team', 'was_home', 'sell_gw', 'buy_gw'] + strength_cols
     ewma_gw_df_players = roll(gw_df, 'full_name', player_value_cols, {'total_points': 'ewma_total_points'}, merge_cols_players, rolling_gws)
 
     gw_df_teams = get_teams_df(gw_df)
@@ -247,6 +268,9 @@ def get_rolling_df(year, gw, rolling_gws):
 def lag_data_for_training(merged_ewma_df):
     merged_ewma_df['total_points_nw'] = lag_feature(merged_ewma_df, 'total_points')
     merged_ewma_df['opponent_nw'] = lag_feature(merged_ewma_df, 'opponent_team_name')
+    # The transfers made before the match being predicted. Not a leak: they are known by the deadline.
+    merged_ewma_df['sell'] = lag_feature(merged_ewma_df, 'sell_gw')
+    merged_ewma_df['buy'] = lag_feature(merged_ewma_df, 'buy_gw')
     return merged_ewma_df
 
 def scale_df(df, features):
@@ -307,12 +331,9 @@ def get_fpl_points_conceded_df(gw_df, year):
     points_conceded_df_combined['team'] = points_conceded_df_combined['team'].map(teamcode_dict)
     return points_conceded_df_combined[['team', 'gw'] + [f'points_conceded_{pos}' for pos in ['GK', 'DEF', 'MID', 'FWD']]]
 
-def build_fpl_points_snapshot(year, anchor_gw, n_gws=10):
-    """Rolled scored/conceded-points-by-position, anchored to real played data as of
-    anchor_gw-1. Expensive (fetches per-gw CSVs) -- build once and reuse across every
-    target week in a forecast horizon via attach_target_week_points_by_team, since it
-    doesn't depend on which future week is being forecast."""
-    gw_df = get_gw_df(anchor_gw-1, year)
+def get_rolled_fpl_points(gw_df, year, n_gws=10):
+    """Points scored and conceded by position, per team and gameweek, averaged over the
+    n_gws up to and including that gameweek."""
     points_scored_gw_df = get_fpl_points_scored_df(gw_df, year)
     points_conceded_gw_df = get_fpl_points_conceded_df(gw_df, year).rename(columns={'team': 'opponent_team'})
 
@@ -327,17 +348,25 @@ def build_fpl_points_snapshot(year, anchor_gw, n_gws=10):
         {'points_conceded_GK': 'avg_points_conceded_GK_opponent', 'points_conceded_DEF': 'avg_points_conceded_DEF_opponent',
         'points_conceded_MID': 'avg_points_conceded_MID_opponent', 'points_conceded_FWD': 'avg_points_conceded_FWD_opponent'},
         ['opponent_team', 'gw'], n_gws)
+    return points_scored_rolled, points_conceded_rolled
 
+def build_fpl_points_snapshot(year, anchor_gw, n_gws=10):
+    """Rolled scored/conceded-points-by-position, anchored to real played data as of
+    anchor_gw-1. Expensive (fetches per-gw CSVs) -- build once and reuse across every
+    target week in a forecast horizon via attach_target_week_points_by_team, since it
+    doesn't depend on which future week is being forecast."""
+    points_scored_rolled, points_conceded_rolled = get_rolled_fpl_points(get_gw_df(anchor_gw-1, year), year, n_gws)
     points_scored_rolled_gw = points_scored_rolled.query(f'gw=={anchor_gw-1}')
     points_conceded_rolled_gw = points_conceded_rolled.query(f'gw=={anchor_gw-1}')
     return points_scored_rolled_gw, points_conceded_rolled_gw
 
-def attach_target_week_points_by_team(points_scored_rolled_gw, points_conceded_rolled_gw, target_gw, year):
+def attach_target_week_points_by_team(points_scored_rolled_gw, points_conceded_rolled_gw, target_gw, year, fixture_dict=None):
     """Cheap per-week step: maps the fixed anchor scored/conceded snapshot onto
     target_gw's fixture list (who plays whom that week), which the FPL API already
-    knows in advance."""
+    knows in advance. Pass fixture_dict for a past season, which the API no longer has."""
     points_conceded_rolled_gw = points_conceded_rolled_gw.copy()
-    fixture_dict = get_fixture_dict(target_gw, year)
+    if fixture_dict is None:
+        fixture_dict = get_fixture_dict(target_gw, year)
     points_conceded_rolled_gw['team'] = points_conceded_rolled_gw['opponent_team'].map(fixture_dict)
 
     fpl_points_by_team = points_conceded_rolled_gw.merge(points_scored_rolled_gw, left_on=['team', 'gw'],

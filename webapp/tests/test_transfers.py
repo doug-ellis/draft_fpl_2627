@@ -13,7 +13,7 @@ import main  # noqa: F401  (puts the other folders on the path)
 import league_data as ld
 import transfer_logic as tl
 from jobs import Job, Step
-from pages import data
+from pages import data, transfers
 from squad_selection import get_best_11, get_owner_dict
 
 TODAY = date(2026, 12, 24)
@@ -268,6 +268,23 @@ def test_injury_lowers_adjusted_but_not_predicted_points(raw, tmp_path):
     raw["bootstrap"]["elements"][0].update(status="i", chance_of_playing_next_round=0, news="Knee - Expected back 29 Dec")
     player = build(raw, tmp_path).players[1]
     assert [player["points"][gw] for gw in (17, 18, 19)] == [0, 3, 3] and player["before_fixtures"][17] == 3
+
+
+def test_doubtful_players_use_the_forecast_without_transfers(raw, tmp_path):
+    path = write_forecast(tmp_path, raw)
+    raw["bootstrap"]["elements"][0].update(status="d", chance_of_playing_next_round=50, news="Knock - 50% chance of playing")
+    old = build(raw, tmp_path)  # files from before transfers were added
+    assert [old.players[i]["points"][17] for i in (1, 2)] == [1.5, 3] and old.transfers_time is None
+    assert "does not count FPL transfers" in transfers.transfers_text(old)
+
+    pd.read_csv(path).assign(gw17_predicted_points_no_transfers=5.0, gw17_predicted_points_adj_no_transfers=4.0,
+                             transfers_fetched_at="2026-12-24T09:30:00+00:00").to_csv(path, index=False)
+    week = build(raw, tmp_path)
+    doubtful, fit = week.players[1], week.players[2]
+    assert [doubtful["points"][gw] for gw in (17, 18)] == [2, 3] and doubtful["before_fixtures"][17] == 5
+    assert fit["points"][17] == 3 and fit["before_fixtures"][17] == 3
+    assert week.transfers_time == datetime(2026, 12, 24, 9, 30, tzinfo=timezone.utc)
+    assert "shortly before waivers close" in transfers.transfers_text(week)
 
 
 def test_waivers_close_by_time_or_by_the_site(raw, tmp_path):

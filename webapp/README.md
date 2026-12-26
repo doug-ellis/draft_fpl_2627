@@ -29,6 +29,10 @@ side by side. You choose the moves, and enter them on the FPL site yourself.
   which allow for the fixture and injuries; and transfers in from the main FPL game.
 - **Rank by** any of those. The default adds up the weeks before the redraft, because it resets every squad. Later weeks
   are shown faded. "Consider dropping" means at least one free agent ranks higher.
+- The forecast for the next gameweek counts transfers in the main FPL game, because heavy selling is an early sign of
+  injury or being dropped. The page shows when they were fetched. Make the forecast again shortly before waivers close to
+  include more of them, with no new scrape. Players with a doubt use the forecast without transfers, so they are not
+  marked down twice.
 - **Click a player** for their latest matches, how the forecast is made up, and which teams might also want them.
 - Injuries use the game's news: a return date counts as out until then, and no return date as out throughout.
 - **Your plan:** press Add and Drop on two players in the same position, in either order. Dropping or adding the same

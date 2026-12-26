@@ -3,12 +3,16 @@ import socket
 import subprocess
 import sys
 from pathlib import Path
+from types import SimpleNamespace
 
+import numpy as np
 import pandas as pd
 import pytest
+import requests
 
 ROOT = Path(__file__).resolve().parent.parent.parent
 sys.path[:0] = [str(ROOT / "transfer"), str(ROOT / "midseason_draft")]
+import predict_gw_scores as predict
 import prepare
 import wrangle_data_funcs as wrangle
 
@@ -50,3 +54,168 @@ def test_draft_board_keeps_its_own_model(monkeypatch, tmp_path):
     prepare.run_forecast(20)
     args = commands[0]
     assert args[args.index("--fixture-weight") + 1] == "1.0"
+    assert args[args.index("--transfers") + 1] == "off"
+
+
+# --- Transfer features ---
+
+@pytest.mark.parametrize("bought, sold, owners, expected", [
+    (0, 100, 900, (100 / 1010, 0)),  # 1,000 owners before, plus 10 for the 10,000 managers
+    (100, 0, 1100, (0, 100 / 1010)),
+    (0, 0, 0, (0, 0)),
+    (0, 900, 100, (0.5, 0)),
+    (5000, 0, 5000, (0, 0.5)),
+    (None, 100, 900, (0, 0)),
+    (0, 100, None, (0, 0)),
+])
+def test_transfer_features(bought, sold, owners, expected):
+    columns = [pd.Series([value], dtype=float) for value in (bought, sold, owners)]
+    sell, buy = wrangle.get_transfer_features(*columns, managers=10_000)
+    assert (sell[0], buy[0]) == pytest.approx(expected)
+
+
+def test_double_gameweek_transfers_count_once():
+    rows = [("a", 1, 0, 100, 900), ("a", 1, 0, 100, 900), ("b", 2, 0, 0, 14_100)]  # 15,000 picks: 1,000 managers
+    df = pd.DataFrame(rows, columns=["name", "element", "transfers_in", "transfers_out", "selected"]).assign(gw=5)
+    assert wrangle.add_transfer_features(df)["sell_gw"].tolist() == pytest.approx([100 / 1001, 100 / 1001, 0])
+
+
+# --- The whole forecast, on a made-up season ---
+
+CLUBS = [f"Club{n}" for n in range(1, 7)]
+SQUAD = ["GK", "DEF", "DEF", "MID", "MID", "FWD"]
+STATS = ["xP", "assists", "bonus", "bps", "clean_sheets", "creativity", "expected_assists", "expected_goal_involvements",
+         "expected_goals", "expected_goals_conceded", "goals_conceded", "goals_scored", "ict_index", "influence",
+         "own_goals", "penalties_missed", "penalties_saved", "red_cards", "saves", "starts", "threat", "value", "yellow_cards"]
+
+
+def opponents(gw):
+    """Round robin: club index -> (opponent index, at home)."""
+    order = [0] + [1 + (n + gw) % 5 for n in range(5)]
+    return {a: (b, home) for i in range(3) for a, b, home in ((order[i], order[5 - i], True), (order[5 - i], order[i], False))}
+
+
+def make_season(year, n_gws):
+    rng = np.random.default_rng(year)
+    rows = []
+    for gw in range(1, n_gws + 1):
+        goals = rng.integers(0, 4, len(CLUBS))
+        for club, (opponent, home) in opponents(gw).items():
+            for n, position in enumerate(SQUAD):
+                sold = int(rng.integers(0, 400))
+                rows.append({"name": f"First{club} Last{n}", "element": club * 10 + n, "position": position, "team": CLUBS[club],
+                             "gw": gw, "opponent_team": opponent + 1, "was_home": home, "minutes": 90,
+                             "team_h_score": goals[club if home else opponent], "team_a_score": goals[opponent if home else club],
+                             **{stat: rng.random() for stat in STATS}, "total_points": 6 - sold / 80 + rng.random(),
+                             "transfers_in": 0, "transfers_out": sold, "transfers_balance": -sold, "selected": 1000})
+    return pd.DataFrame(rows)
+
+
+def bootstrap(next_gw):
+    elements = [{"first_name": f"First{club}", "second_name": f"Last{n}", "transfers_in_event": 0,
+                 "transfers_out_event": 900 if (club, n) == (0, 3) else 0, "selected_by_percent": "10.0"}
+                for club in range(len(CLUBS)) for n in range(len(SQUAD))]
+    return {"events": [{"id": gw, "is_next": gw == next_gw} for gw in range(1, 39)], "total_players": 10_000, "elements": elements}
+
+
+class Response:
+    def __init__(self, data):
+        self.data = data
+
+    def raise_for_status(self):
+        pass
+
+    def json(self):
+        return self.data
+
+
+@pytest.fixture
+def run(monkeypatch, tmp_path):
+    """Runs the forecast for GW14-16. Returns the horizon table and the folder it wrote to."""
+    names = {n + 1: club for n, club in enumerate(CLUBS)}
+    fixture_dict = lambda gw, year: {CLUBS[club]: CLUBS[opponent] for club, (opponent, _) in opponents(gw).items()}
+    strength = pd.DataFrame(1000, index=CLUBS, columns=[f"strength_{stat}_{venue}" for stat in ("overall", "attack", "defence")
+                                                        for venue in ("home", "away")])
+    monkeypatch.setattr(wrangle, "import_data_from_vastaav", make_season)
+    monkeypatch.setattr(wrangle, "get_teamcodes", lambda year: names)
+    monkeypatch.setattr(wrangle, "get_team_strength_df", lambda year: strength)
+    monkeypatch.setattr(wrangle, "get_fixture_dict", fixture_dict)
+    monkeypatch.setattr(predict, "get_fixture_dict", fixture_dict)
+    monkeypatch.setattr(predict, "fetch_ownership_and_bootstrap", lambda league_id, session: (
+        pd.DataFrame({"full_name": ["first0_last0"], "owner": [1]}), {"data": [{"id": 38}]}))
+
+    def run(folder, *args, get=lambda *a, **k: Response(bootstrap(14))):
+        monkeypatch.setattr(predict, "build_retry_session", lambda: SimpleNamespace(get=get))
+        monkeypatch.setattr(sys, "argv", ["predict", "--pred-gw", "14", "--end-gw", "16", "--training-n-gws", "18",
+                                          "--skip-eval", "--output-dir", str(tmp_path / folder), *args])
+        predict.main()
+        return pd.read_csv(tmp_path / folder / "predictions" / "predicted_horizon_gw14_to_16.csv").set_index("full_name").sort_index()
+    return run
+
+
+def test_training_rows_use_the_target_gameweeks_transfers(run):
+    season = make_season(25, 18).set_index(["name", "gw"])
+    df = predict.get_training_df([25], 18, "ewma", 0.6)
+    assert len(df)
+    for row in df[df["full_name"] == "first2_last1"].itertuples():
+        target = season.loc[("First2 Last1", row.gw + 1)]
+        managers = 1000 * len(CLUBS) * len(SQUAD) / 15
+        assert row.total_points_nw == target["total_points"]
+        assert row.sell == pytest.approx(min(target["transfers_out"] / (1000 + target["transfers_out"] + 0.001 * managers), 0.5))
+        assert row.buy == 0
+
+
+def test_only_the_first_gameweek_changes(run, tmp_path):
+    on, off = run("on"), run("off", "--transfers", "off")
+    old = list(off.columns)
+    assert [c for c in on if c not in old] == [
+        "gw14_predicted_points_no_transfers", "gw14_predicted_points_adj_no_transfers", "gw14_sell", "gw14_buy",
+        "transfers_fetched_at"]
+    for gw in (15, 16):
+        for suffix in ("", "_adj"):
+            assert on[f"gw{gw}_predicted_points{suffix}"].equals(off[f"gw{gw}_predicted_points{suffix}"])
+    assert not np.allclose(on["gw14_predicted_points"], off["gw14_predicted_points"])
+    for suffix in ("", "_adj"):
+        assert on[f"gw14_predicted_points{suffix}_no_transfers"].equals(off[f"gw14_predicted_points{suffix}"])
+
+    # The player being sold is marked down, and the contributions show it.
+    sold = "first0_last3"
+    assert on["gw14_sell"].idxmax() == sold and on.loc[sold, "gw14_sell"] == pytest.approx(900 / 1910)
+    assert on.loc[sold, "gw14_predicted_points"] < on.loc[sold, "gw14_predicted_points_no_transfers"]
+    parts = pd.read_csv(tmp_path / "on" / "feature_contributions" / "feature_contributions_gw14.csv").set_index("full_name")
+    assert parts.loc[sold, "sell"] < 0
+    assert parts.loc[sold, "predicted_points"] == pytest.approx(on.loc[sold, "gw14_predicted_points"])
+    simple = pd.read_csv(tmp_path / "on" / "predictions" / "predicted_gw14_simple.csv")
+    assert list(simple) == list(pd.read_csv(tmp_path / "off" / "predictions" / "predicted_gw14_simple.csv"))
+
+
+def failed_request(*args, **kwargs):
+    raise requests.ConnectionError("no connection")
+
+
+@pytest.mark.parametrize("get", [lambda *a, **k: Response(bootstrap(15)), failed_request, lambda *a, **k: Response({})])
+def test_unusable_transfers_fall_back_with_a_warning(run, capsys, get):
+    df = run("fallback", get=get)
+    assert "WARNING: transfers NOT used" in capsys.readouterr().out
+    pd.testing.assert_frame_equal(df, run("off", "--transfers", "off"))
+
+
+def test_unmatched_and_duplicate_names_count_as_no_transfers(capsys):
+    players = pd.DataFrame({"full_name": ["known", "twice", "missing"], "minutes": 90.0})
+    transfers = pd.DataFrame({"full_name": ["known", "twice", "twice"], "sell": [0.2, 0.3, 0.4], "buy": 0.0})
+    assert predict.attach_transfers(players, transfers)["sell"].tolist() == [0.2, 0, 0]
+    assert "2 regular players" in capsys.readouterr().out
+
+
+def test_almost_constant_feature_cannot_swamp_a_forecast():
+    """A goalkeeper's red card: all but absent from the training rows, then a normal value."""
+    training_df = pd.concat([make_season(year, 18) for year in (24, 25)], ignore_index=True)
+    training_df = training_df.rename(columns={"total_points": "total_points_nw"}).assign(
+        ewma_total_points=1.0, ewma_team_goals=1.0, ewma_team_points=1.0, ewma_team_goals_nw_opponent=1.0,
+        ewma_team_points_nw_opponent=1.0, sell=0.0, buy=0.0, year=2025)
+    training_df["red_cards"] = training_df["total_points_nw"] / 100_000
+    features, model_dict, scaler_dict = predict.fit_first_week_model(training_df, "elasticnet")
+    club = training_df.head(len(SQUAD))  # the goalkeeper is first
+    forecast = lambda df: predict.predict_scores(df.copy(), features, model_dict, scaler_dict)["predicted_points"].iloc[0]
+    before = forecast(club)
+    assert forecast(club.assign(red_cards=0.6)) == before and abs(before) < 20
