@@ -1,4 +1,5 @@
 import argparse
+from collections import Counter
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -22,6 +23,7 @@ from wrangle_data_funcs import (
     get_fixture_venues,
     get_fpl_points_by_team,
     get_gw_df,
+    get_live_fixture_rounds,
     get_rolling_df,
     get_teamcodes,
     get_transfer_features,
@@ -132,9 +134,30 @@ def predict_two_speed(prediction_df, team_strengths, fitted):
     prediction_df = predict_scores(prediction_df.copy(), *fitted)
     prediction_df['predicted_points_adj'] = prediction_df['predicted_points']
     prediction_df['predicted_points'] = neutral_df['predicted_points']
-    ratio = prediction_df['predicted_points_adj'] / prediction_df['predicted_points']
-    prediction_df['fixture_diff_index'] = ratio.where(prediction_df['predicted_points'] >= 0.1, 1.0)
+    prediction_df['fixture_diff_index'] = get_fixture_ratio(prediction_df)
     return prediction_df
+
+def get_fixture_ratio(pred_df):
+    ratio = pred_df['predicted_points_adj'] / pred_df['predicted_points']
+    return ratio.where(pred_df['predicted_points'] >= 0.1, 1.0)
+
+def add_up_matches(match_df):
+    """One row per player from one row per player and match. The forecasts are totals over a double
+    gameweek; the other columns, such as the opponent, describe the first match."""
+    if not match_df['full_name'].duplicated().any():
+        return match_df
+    totals = match_df.groupby('full_name')[['predicted_points', 'predicted_points_adj']].sum()
+    pred_df = match_df.drop_duplicates('full_name').copy()
+    for col in totals:
+        pred_df[col] = pred_df['full_name'].map(totals[col])
+    pred_df['fixture_diff_index'] = get_fixture_ratio(pred_df)
+    return pred_df
+
+def add_up_contributions(contributions_df):
+    """One row per player, so that each feature and the intercept cover every match of the gameweek."""
+    if not contributions_df.index.duplicated().any():
+        return contributions_df
+    return contributions_df.groupby(['full_name', 'position', 'team'], sort=False).sum().reset_index(['position', 'team'])
 
 def build_retry_session(total_retries=3, backoff_factor=0.5):
     retry = Retry(
@@ -211,7 +234,7 @@ def attach_transfers(prediction_df, transfers_df):
     """Adds sell and buy by cleaned name. A player without a unique match gets 0 for both."""
     transfers_df = transfers_df.drop_duplicates('full_name', keep=False)
     prediction_df = prediction_df.merge(transfers_df, on='full_name', how='left')
-    unmatched = prediction_df[prediction_df['sell'].isna() & (prediction_df['minutes'] >= 30)]
+    unmatched = prediction_df[prediction_df['sell'].isna() & (prediction_df['minutes'] >= 30)].drop_duplicates('full_name')
     print(f"Transfers: {len(unmatched)} regular players (30+ recent minutes) not matched"
           + (f", so counted as 0: {', '.join(unmatched['full_name'])}" if len(unmatched) else "."))
     return prediction_df.fillna({'sell': 0, 'buy': 0})
@@ -392,30 +415,42 @@ def main():
 
     # --- per-week cheap work: only the fixture/opponent context varies ---
     simple_frames = {}
+    matches_by_gw = {}  # gameweek -> number of matches counted for each club
     contributions_path = None
     for target_gw in horizon_gws:
-        venues = get_fixture_venues(target_gw, args.pred_year)
-        fixture_dict = {team: opponent for team, (opponent, _) in venues.items()}
-        prediction_df = attach_target_week(prediction_snapshot, opp_team_df, target_gw, args.pred_year, fixture_dict)
-        if is_two_speed:
-            home_by_team = {team: home for team, (_, home) in venues.items()}
-            prediction_df = two_speed.attach_features(prediction_df, player_form, team_strengths, home_by_team)
-        prediction_df = prediction_df.dropna(subset=features)
-
-        fpl_points_by_team = attach_target_week_points_by_team(
-            points_scored_rolled_gw, points_conceded_rolled_gw, target_gw, args.pred_year, fixture_dict)
-        fixture_diff_index = get_fixture_diff_index(fpl_points_by_team)
+        # The single-speed model counts one match per club. The two-speed one has a row per player and
+        # match until add_up_matches().
+        rounds = (get_live_fixture_rounds(target_gw, args.pred_year) if is_two_speed
+                  else [get_fixture_venues(target_gw, args.pred_year)])
+        matches_by_gw[target_gw] = Counter(team for venues in rounds for team in venues)
+        match_dfs, points_by_team_dfs = [], []
+        for venues in rounds:
+            fixture_dict = {team: opponent for team, (opponent, _) in venues.items()}
+            match_df = attach_target_week(prediction_snapshot, opp_team_df, target_gw, args.pred_year, fixture_dict)
+            if is_two_speed:
+                home_by_team = {team: home for team, (_, home) in venues.items()}
+                match_df = two_speed.attach_features(match_df, player_form, team_strengths, home_by_team)
+            match_dfs.append(match_df)
+            points_by_team_df = attach_target_week_points_by_team(
+                points_scored_rolled_gw, points_conceded_rolled_gw, target_gw, args.pred_year, fixture_dict)
+            # Clubs without a match in the first round have a blank row, so do not repeat it.
+            points_by_team_dfs.append(points_by_team_df[points_by_team_df.index.get_level_values('team').notna()]
+                                      if points_by_team_dfs else points_by_team_df)
+        prediction_df = pd.concat(match_dfs, ignore_index=True).dropna(subset=features)
+        fixture_diff_index = get_fixture_diff_index(pd.concat(points_by_team_dfs))
 
         def forecast(df, fitted):
             if is_two_speed:
-                return merge_ownership(predict_two_speed(df, team_strengths, fitted), ownership_df_to_merge)
+                return merge_ownership(add_up_matches(predict_two_speed(df, team_strengths, fitted)), ownership_df_to_merge)
             df = merge_ownership(predict_scores(df.copy(), *fitted), ownership_df_to_merge)
             return integrate_fixture_diff_index(df, fixture_diff_index, args.fixture_weight)
 
+        first_week_input = prediction_df
         pred_df = forecast(prediction_df, fitted)
         if live_transfers is not None and target_gw == args.pred_gw:
             without = pred_df.set_index('full_name')
-            pred_df = forecast(attach_transfers(prediction_df, transfers_df), first_fitted)
+            first_week_input = attach_transfers(prediction_df, transfers_df)
+            pred_df = forecast(first_week_input, first_fitted)
             for col in ('predicted_points', 'predicted_points_adj'):
                 pred_df[f'{col}_no_transfers'] = pred_df['full_name'].map(without[col])
             first_week_df = pred_df
@@ -431,8 +466,11 @@ def main():
         # horizon is built from.
         if target_gw == args.pred_gw:
             try:
-                contributions_df = compute_feature_contributions(
-                    pred_df, *first_fitted, total_col='predicted_points_adj' if is_two_speed else 'predicted_points')
+                if is_two_speed:
+                    contributions_df = add_up_contributions(compute_feature_contributions(
+                        first_week_input, *first_fitted, total_col='predicted_points_adj'))
+                else:
+                    contributions_df = compute_feature_contributions(pred_df, *first_fitted)
                 contributions_path = contributions_output_dir / f"feature_contributions_gw{target_gw}.csv"
                 contributions_df.to_csv(contributions_path)
             except TypeError as e:
@@ -441,6 +479,9 @@ def main():
         simple_frames[target_gw] = pred_df_simple
 
     horizon_df = build_horizon_summary(simple_frames, horizon_gws)
+    if is_two_speed:
+        horizon_df = horizon_df.assign(**{f'gw{gw}_matches': horizon_df['team'].map(lambda team: matches_by_gw[gw][team])
+                                          for gw in horizon_gws})
     if live_transfers is not None:
         extra_cols = ['predicted_points_no_transfers', 'predicted_points_adj_no_transfers', *TRANSFER_FEATURES]
         horizon_df = horizon_df.join(first_week_df.set_index('full_name')[extra_cols].add_prefix(f'gw{args.pred_gw}_'), on='full_name')

@@ -198,6 +198,21 @@ def read_fixtures(raw):
     return dict(fixtures), dates
 
 
+def fixtures_note(horizon_df, fixtures, clubs, gws):
+    """Which clubs' matches the forecast counts wrongly, or None. Forecasts made before gw<N>_matches
+    was added count one match a week."""
+    live = {(club, gw): len(fixtures.get((club, gw), [])) for gw in gws for club in sorted(clubs)}
+    columns = [f"gw{gw}_matches" for gw in gws]
+    if not set(columns) <= set(horizon_df):
+        odd = [f"{club} (GW{gw}: {n} matches)" for (club, gw), n in live.items() if n != 1]
+        return "The forecast assumes one match a week, which is wrong for " + ", ".join(odd) + "." if odd else None
+    counted = horizon_df.groupby("team")[columns].max()
+    odd = [f"{club} (GW{gw}: {n} now, {counted.at[club, f'gw{gw}_matches']} in the forecast)"
+           for (club, gw), n in live.items() if club in counted.index and n != counted.at[club, f"gw{gw}_matches"]]
+    return ("The fixtures have changed since the forecast was made. The number of matches differs for " + ", ".join(odd)
+            + ". Make the forecast again on the Data page.") if odd else None
+
+
 def build_week(raw, now=None, predictions_dir=PREDICTIONS_DIR, codes_by_name=None, season_dir=None):
     """Everything the page shows, from the raw responses and the forecast file."""
     import prepare  # slow to import: it loads the model code
@@ -273,10 +288,9 @@ def build_week(raw, now=None, predictions_dir=PREDICTIONS_DIR, codes_by_name=Non
     if stats_gw != gw - 1:
         notes.append(f"The stats stop at GW{stats_gw}. Scrape GW{gw - 1} on the Data page." if stats_gw else
                      "There are no scraped results, so the stats are blank. Scrape them on the Data page.")
-    odd = [f"{club} (GW{g}: {len(fixtures.get((club, g), []))} matches)" for g in gws if g < gw + 6
-           for club in sorted({p["club"] for p in players.values()}) if len(fixtures.get((club, g), [])) != 1]
-    if odd:
-        notes.append("The forecast assumes one match a week, which is wrong for " + ", ".join(odd) + ".")
+    note = fixtures_note(horizon_df, fixtures, {p["club"] for p in players.values()}, [g for g in gws if g < gw + 6])
+    if note:
+        notes.append(note)
 
     # The league
     entry_names = {e["id"]: owner_names.get(e["entry_id"]) for e in details["league_entries"]}

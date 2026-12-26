@@ -144,6 +144,7 @@ def run(monkeypatch, tmp_path):
     monkeypatch.setattr(wrangle, "get_team_strength_df", lambda year: strength)
     monkeypatch.setattr(predict, "get_teamcodes", lambda year: names)
     monkeypatch.setattr(predict, "get_fixture_venues", venues)
+    monkeypatch.setattr(predict, "get_live_fixture_rounds", lambda gw, year: [venues(gw, year)])
     monkeypatch.setattr(predict, "fetch_ownership_and_bootstrap", lambda league_id, session: (
         pd.DataFrame({"full_name": ["first0_last0"], "owner": [1]}), {"data": [{"id": 38}]}))
 
@@ -302,7 +303,8 @@ def test_club_without_a_match_last_week_keeps_its_strengths():
 
 def test_two_speed_outputs(run, tmp_path):
     two, single = run("two"), run("single", "--form", "single")
-    assert set(single.columns) == set(two.columns)
+    assert set(two.columns) - set(single.columns) == {"gw14_matches", "gw15_matches", "gw16_matches"}
+    assert set(single.columns) <= set(two.columns)
     folder = "predictions/predicted_gw15.csv"
     new, old = pd.read_csv(tmp_path / "two" / folder), pd.read_csv(tmp_path / "single" / folder)
     assert set(old.columns) <= set(new.columns)
@@ -311,6 +313,77 @@ def test_two_speed_outputs(run, tmp_path):
     expected = (new["predicted_points_adj"] / new["predicted_points"]).where(new["predicted_points"] >= 0.1, 1)
     assert new["fixture_diff_index"].tolist() == pytest.approx(expected.tolist())
     assert not np.allclose(new["predicted_points_adj"], new["predicted_points"])
+
+
+# --- Double and blank gameweeks ---
+
+def change_fixtures(monkeypatch, by_gw):
+    """by_gw: gameweek -> its list of rounds, for the weeks that differ from the round robin."""
+    usual = predict.get_live_fixture_rounds
+    monkeypatch.setattr(predict, "get_live_fixture_rounds", lambda gw, year: by_gw.get(gw) or usual(gw, year))
+
+
+def match(home, away):
+    return {home: (away, 1), away: (home, 0)}
+
+
+@pytest.mark.parametrize("transfers", ["on", "off"])
+def test_double_gameweek_is_the_sum_of_both_matches(run, tmp_path, monkeypatch, transfers):
+    first = {**match("Club1", "Club2"), **match("Club3", "Club4"), **match("Club5", "Club6")}
+    second = match("Club3", "Club1")
+    columns = [f"gw14_predicted_points{adj}{suffix}" for adj in ("", "_adj")
+               for suffix in (("", "_no_transfers") if transfers == "on" else ("",))]
+    results = {}
+    for name, rounds in (("one", [first]), ("other", [second]), ("both", [first, second])):
+        with monkeypatch.context() as patch:
+            change_fixtures(patch, {14: rounds})
+            results[name] = run(name, "--transfers", transfers)
+    one, other, both = results["one"], results["other"], results["both"]
+    twice = both["team"].isin(["Club1", "Club3"])
+    assert twice.sum() == 12 and both.index.is_unique and len(both) == 36
+    for column in columns:
+        np.testing.assert_allclose(both.loc[twice, column], (one[column] + other[column])[twice])
+        np.testing.assert_allclose(both.loc[~twice, column], one.loc[~twice, column])
+    assert both["gw14_matches"].tolist() == [2 if t else 1 for t in twice]
+    assert both["gw15_predicted_points_adj"].equals(one["gw15_predicted_points_adj"])
+
+    week = pd.read_csv(tmp_path / "both" / "predictions" / "predicted_gw14.csv").set_index("full_name")
+    assert week.index.is_unique
+    expected = (week["predicted_points_adj"] / week["predicted_points"]).where(week["predicted_points"] >= 0.1, 1)
+    np.testing.assert_allclose(week["fixture_diff_index"], expected)
+    parts = pd.read_csv(tmp_path / "both" / "feature_contributions" / "feature_contributions_gw14.csv").set_index("full_name")
+    assert parts.index.is_unique
+    np.testing.assert_allclose(parts["predicted_points_adj"], week["predicted_points_adj"][parts.index])
+    np.testing.assert_allclose(parts.drop(columns=["position", "team", "predicted_points_adj"]).sum(axis=1),
+                               parts["predicted_points_adj"])
+
+
+def test_blank_gameweek_has_no_forecast_and_no_matches(run, monkeypatch):
+    change_fixtures(monkeypatch, {15: [{**match("Club1", "Club2"), **match("Club3", "Club4")}]})
+    df = run("blank")
+    blank = df["team"].isin(["Club5", "Club6"])
+    assert df.loc[blank, "gw15_predicted_points"].isna().all() and (df.loc[blank, "gw15_matches"] == 0).all()
+    assert df.loc[~blank, "gw15_predicted_points"].notna().all() and (df.loc[~blank, "gw15_matches"] == 1).all()
+
+
+def test_single_form_never_uses_the_second_match(run, monkeypatch):
+    before = run("before", "--form", "single")
+    monkeypatch.setattr(predict, "get_live_fixture_rounds", lambda gw, year: pytest.fail("single counts one match a week"))
+    pd.testing.assert_frame_equal(before.drop(columns="transfers_fetched_at"),
+                                  run("after", "--form", "single").drop(columns="transfers_fetched_at"))
+
+
+def test_live_fixture_rounds(monkeypatch):
+    fixture = lambda event, home, away, day: {"event": event, "team_h": home, "team_a": away,
+                                              "kickoff_time": day and f"2027-02-{day}T15:00:00Z"}
+    fixtures = [fixture(24, 3, 1, "20"), fixture(24, 1, 2, "16"), fixture(24, 3, 4, "17"), fixture(25, 1, 4, "23"),
+                fixture(None, 2, 4, None)]
+    monkeypatch.setattr(wrangle, "get_teamcodes", lambda year: {1: "A", 2: "B", 3: "C", 4: "D"})
+    monkeypatch.setattr(wrangle.requests, "get", lambda url, timeout: Response(fixtures))
+    assert wrangle.get_live_fixture_rounds(24, 27) == [
+        {"A": ("B", 1), "B": ("A", 0), "C": ("D", 1), "D": ("C", 0)}, {"C": ("A", 1), "A": ("C", 0)}]
+    assert wrangle.get_live_fixture_rounds(25, 27) == [wrangle.get_fixture_venues(25, 27)]
+    assert wrangle.get_live_fixture_rounds(26, 27) == [{}]
 
 
 @pytest.mark.parametrize("option", [["--alpha", "0.6"], ["--rolling-gws", "4"], ["--avg-type", "ewma"], ["--fixture-weight", "0"]])

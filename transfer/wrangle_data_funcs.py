@@ -290,6 +290,21 @@ def get_fixture_venues(gw, year):
     a_teams = fixtures_df_gw['team_a'].map(teamcode_dict)
     return {**{h: (a, 1) for h, a in zip(h_teams, a_teams)}, **{a: (h, 0) for h, a in zip(h_teams, a_teams)}}
 
+def get_live_fixture_rounds(gw, year):
+    """The gameweek's fixtures as a list of {team: (opponent, 1 if at home else 0)}, in the same form
+    as get_fixture_rounds() in backtest.py. There is a second dict only if a team plays twice."""
+    teamcode_dict = get_teamcodes(year)
+    fixtures = requests.get('https://fantasy.premierleague.com/api/fixtures/', timeout=20).json()
+    rounds = [{}]
+    for fixture in sorted((f for f in fixtures if f['event'] == gw), key=lambda f: f['kickoff_time'] or ''):
+        home, away = teamcode_dict[fixture['team_h']], teamcode_dict[fixture['team_a']]
+        venues = next((r for r in rounds if home not in r and away not in r), None)
+        if venues is None:
+            venues = {}
+            rounds.append(venues)
+        venues.update({home: (away, 1), away: (home, 0)})
+    return rounds
+
 def get_fixture_dict(gw, year):
     return {team: opponent for team, (opponent, _) in get_fixture_venues(gw, year).items()}
 
