@@ -1,5 +1,4 @@
 """This week's transfers: who is worth picking up or dropping in each position, and the numbers behind it."""
-import asyncio
 from datetime import datetime, timezone
 
 from shiny import module, reactive, render, req, ui
@@ -7,6 +6,7 @@ from shiny import module, reactive, render, req, ui
 import draft_logic
 import league_data as ld
 import transfer_logic as tl
+from transfer_session import get_transfer_session
 
 ME = ld.ME
 ROWS_SHOWN = 40
@@ -119,39 +119,50 @@ def swap_line(week, player_out, player_in):
                   ui.span("→", class_="muted"), ui.span("Add ", ui.strong(new["name"]), f" ({new['club']})"), class_="swap")
 
 
+def waiver_fact(week):
+    return ui.div(ui.strong(f"{week.waiver_order.index(ME) + 1} of {len(week.waiver_order)}"),
+                  ui.span("your waiver position"), class_="fact")
+
+
+def header_view(state, title, facts):
+    """The time left, some facts and the notes, or why there is nothing to show. Call it while rendering:
+    it keeps the time up to date. facts: (week, now) -> a list of facts."""
+    if state is None:
+        return ui.div(ui.h2(title), ui.p("Loading live league data..."))
+    if isinstance(state, str):
+        return ui.div(ui.h2(title), ui.div(state, class_="notice"))
+    reactive.invalidate_later(60)
+    now = datetime.now(timezone.utc)
+    if state.waivers_open:
+        phase = [ui.strong(f"Waivers close in {countdown(state.waivers_time, now)}"), ui.span(when(state.waivers_time))]
+    elif now < state.deadline:
+        phase = [ui.strong(f"Free agents until the deadline, in {countdown(state.deadline, now)}"),
+                 ui.span(when(state.deadline))]
+    else:
+        phase = [ui.strong("Deadline passed"), ui.span("Press Refresh")]
+    notes = [ui.div(note, class_="notice") for note in state.notes]
+    if ld.live.error:
+        age = int((now.timestamp() - ld.live.fetched_at) / 60)
+        notes.insert(0, ui.div(f"The FPL site could not be reached. Showing data from {age} minutes ago.", class_="notice"))
+    transfers = transfers_text(state)
+    return ui.div(ui.h2(f"Gameweek {state.gw} {title.lower()}"),
+                  ui.div(ui.div(*phase, class_="fact lead"), *facts(state, now), class_="facts"),
+                  ui.p(transfers, class_="muted") if transfers else None, *notes)
+
+
 @module.server
 def page_server(input, output, session):
     ns = session.ns
-    loaded = reactive.value(None)  # a Week, or an error message
-    plan = reactive.value(())  # ordered (player_out, player_in) pairs
+    shared = get_transfer_session(session)
+    loaded, plan = shared.loaded, shared.plan
     chosen = reactive.value({})  # half a move: {"in": player_id} or {"out": player_id}
-    on_page = reactive.calc(lambda: session.root_scope().input.page() == "transfers")
 
     # --- Loading ---
-
-    @reactive.poll(lambda: max((p.stat().st_mtime for p in ld.PREDICTIONS_DIR.glob("predicted_horizon_*.csv")), default=0), 5)
-    def forecast_changed():
-        return datetime.now()
-
-    async def load(force):
-        try:
-            loaded.set(await asyncio.to_thread(lambda: ld.build_week(ld.live.get(force))))
-        except (ld.DataError, OSError) as e:
-            loaded.set(str(e))
-        except (KeyError, TypeError, ValueError, StopIteration) as e:
-            loaded.set(f"The FPL site's data was not in the expected form ({type(e).__name__}: {e}).")
-
-    @reactive.effect
-    async def _():
-        forecast_changed()
-        if on_page():
-            reactive.invalidate_later(ld.CACHE_SECONDS)
-            await load(False)
 
     @reactive.effect
     @reactive.event(input.refresh)
     async def _():
-        await load(True)
+        await shared.load(True)
         if ld.live.error is None:
             ui.notification_show("Up to date.", duration=2)
 
@@ -194,34 +205,10 @@ def page_server(input, output, session):
 
     @render.ui
     def header():
-        state = loaded.get()
-        if state is None:
-            return ui.div(ui.h2("Transfers"), ui.p("Loading live league data..."))
-        if isinstance(state, str):
-            return ui.div(ui.h2("Transfers"), ui.div(state, class_="notice"))
-        reactive.invalidate_later(60)
-        now = datetime.now(timezone.utc)
-        position = state.waiver_order.index(ME) + 1
-        if state.waivers_open:
-            phase = [ui.strong(f"Waivers close in {countdown(state.waivers_time, now)}"), ui.span(when(state.waivers_time))]
-        elif now < state.deadline:
-            phase = [ui.strong(f"Free agents until the deadline, in {countdown(state.deadline, now)}"),
-                     ui.span(when(state.deadline))]
-        else:
-            phase = [ui.strong("Deadline passed"), ui.span("Press Refresh")]
-        facts = [
-            ui.div(*phase, class_="fact lead"),
-            ui.div(ui.strong(f"{position} of {len(state.waiver_order)}"), ui.span("your waiver position"), class_="fact"),
-            ui.div(ui.strong(state.opponent or "None"), ui.span(f"your GW{state.gw} opponent"), class_="fact"),
-            ui.div(ui.strong(f"GW{state.forecast_gw}"), ui.span(f"forecast made {when(state.forecast_time)}"), class_="fact"),
-        ]
-        notes = [ui.div(note, class_="notice") for note in state.notes]
-        if ld.live.error:
-            age = int((now.timestamp() - ld.live.fetched_at) / 60)
-            notes.insert(0, ui.div(f"The FPL site could not be reached. Showing data from {age} minutes ago.", class_="notice"))
-        transfers = transfers_text(state)
-        return ui.div(ui.h2(f"Gameweek {state.gw} transfers"), ui.div(*facts, class_="facts"),
-                      ui.p(transfers, class_="muted") if transfers else None, *notes)
+        return header_view(loaded.get(), "Transfers", lambda week, now: [
+            waiver_fact(week),
+            ui.div(ui.strong(week.opponent or "None"), ui.span(f"your GW{week.gw} opponent"), class_="fact"),
+            ui.div(ui.strong(f"GW{week.forecast_gw}"), ui.span(f"forecast made {when(week.forecast_time)}"), class_="fact")])
 
     # --- Players, by position ---
 
