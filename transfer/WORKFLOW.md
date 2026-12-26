@@ -22,6 +22,40 @@ Optional flags:
 - `--end-gw <gw>` — last gameweek to forecast (inclusive). Omit for auto-detected end of season.
 - `--skip-eval`
 
+`transfer/predict_gw_scores.py` also takes `--form two-speed|single` (default `two-speed`):
+
+- **`two-speed`** uses two memory lengths: a long one (alpha 0.1) for how good a player is, and
+  a short one for whether he will play. The strength of both teams and the venue are inputs to
+  the model, so there is no separate fixture adjustment. `predicted_points_adj` is the forecast
+  for the real opponent and venue, `predicted_points` is the same forecast against an average
+  opponent on neutral ground, and `fixture_diff_index` is the first divided by the second (1 if
+  `predicted_points` is below 0.1). The features are in `two_speed.py`.
+  Goalkeepers' red cards are ignored, because there are too few to learn from.
+- **`single`** is the earlier model, with one memory length for everything. `--alpha` (0.6),
+  `--rolling-gws` (4), `--avg-type` (`ewma`) and `--fixture-weight` (0.5) only work with it.
+  `--fixture-weight` is how much of the fixture adjustment to apply. That adjustment is a
+  multiplier from 0.5 to 1.5 based on the opponent's last 10 games, which is noisy, so half of
+  it is used by default. `1` applies all of it and `0` none.
+
+The `fixture_difficulty` files keep the full multiplier, whichever is used. The mid-season draft
+board always uses `--form single` with `--fixture-weight 1.0`.
+
+`--transfers on|off` (default `on`): use this week's transfers in the classic FPL game for the
+**first gameweek only**. Heavy selling is an early sign of injury or being dropped. That week
+gets its own model, with two extra features: `sell` and `buy`, the net transfers as a share of
+the player's owners, each from 0 to 0.5. Later weeks do not use them, because in testing they
+made those slightly worse.
+
+- The site only has transfers for the next deadline. For any other `--pred-gw`, or if the
+  request fails, the forecast prints a warning and leaves them out.
+- Transfers build up until the deadline, so rerun the forecast shortly before waivers close.
+  It does not need a new scrape (`--skip-scrape` in `run_weekly_update.py`).
+- The horizon file also gets `gw<N>_sell`, `gw<N>_buy`, `transfers_fetched_at`, and
+  `gw<N>_predicted_points_no_transfers` and `gw<N>_predicted_points_adj_no_transfers`. The web
+  app uses the last two for players with a doubt, who are already marked down by their chance
+  of playing.
+- The mid-season draft board always uses `off`.
+
 **Methodology**: a player's "current form" feature snapshot (EWMA/rolling stats) is
 built once, anchored to the last real played gameweek (`--pred-gw`), and held constant
 across the whole horizon — there's no real match data yet for future weeks to
@@ -147,6 +181,20 @@ Try the home-advantage flag (also not in the default feature list yet):
 ```powershell
 python transfer/evaluate_model.py --extra-features was_home --show-importance
 ```
+
+### Backtest
+
+`evaluate_model.py` splits rows at random, which mixes weeks of the same season into training
+and testing. `backtest.py` holds out each season in turn and forecasts GW9-38 of it using only
+earlier matches. It takes about a minute and writes no files:
+
+```powershell
+python transfer/backtest.py
+```
+
+It uses every transfer up to the deadline, so a forecast made earlier in the week gains less.
+
+The `single` model is still what `evaluate_model.py` and `tune_model.py` test.
 
 ## 4) Tuning Hyperparameters
 
