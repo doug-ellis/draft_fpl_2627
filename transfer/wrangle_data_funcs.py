@@ -279,7 +279,8 @@ def scale_df(df, features):
     df[features] = scaler.transform(df[features])
     return df, scaler
 
-def get_fixture_dict(gw, year):
+def get_fixture_venues(gw, year):
+    """{team: (opponent, 1 if at home else 0)}. Holds one match per team."""
     teamcode_dict = get_teamcodes(year)
     fixtures_url = 'https://fantasy.premierleague.com/api/fixtures/'
     r = requests.get(fixtures_url, timeout=20).json()
@@ -287,8 +288,10 @@ def get_fixture_dict(gw, year):
     fixtures_df_gw = fixtures_df.query(f'event=={gw}')
     h_teams = fixtures_df_gw['team_h'].map(teamcode_dict)
     a_teams = fixtures_df_gw['team_a'].map(teamcode_dict)
-    fixture_dict = {**dict(zip(h_teams, a_teams)), **dict(zip(a_teams, h_teams))}
-    return fixture_dict
+    return {**{h: (a, 1) for h, a in zip(h_teams, a_teams)}, **{a: (h, 0) for h, a in zip(h_teams, a_teams)}}
+
+def get_fixture_dict(gw, year):
+    return {team: opponent for team, (opponent, _) in get_fixture_venues(gw, year).items()}
 
 def get_gw_df(gw, year):
     gw_df = import_data_from_vastaav(year, gw)

@@ -131,11 +131,11 @@ def predict_scores(prediction_df, features, model_dict, scaler_dict):
         prediction_df.loc[prediction_df['position']==pos, 'predicted_points'] = model_dict[pos].predict(X_pred_scaled)
     return prediction_df
 
-def compute_feature_contributions(prediction_df, features, model_dict, scaler_dict):
+def compute_feature_contributions(prediction_df, features, model_dict, scaler_dict, total_col='predicted_points'):
     """Per-player, per-feature breakdown of a linear model's prediction: each
     feature's column holds scaled_value * coef_ (its contribution, in points, to
     that player's predicted score), plus an 'intercept' column and a final
-    'predicted_points' column equal to the row's contributions + intercept.
+    total_col column equal to the row's contributions + intercept.
 
     Only meaningful for linear models exposing .coef_/.intercept_ (ridge, lasso,
     elasticnet, linear) -- raises TypeError for anything else (e.g. xgboost),
@@ -158,7 +158,7 @@ def compute_feature_contributions(prediction_df, features, model_dict, scaler_di
         contrib.insert(1, 'position', pos)
         contrib.insert(2, 'team', prediction_df_pos['team'].values)
         contrib['intercept'] = model.intercept_
-        contrib['predicted_points'] = contrib[features].sum(axis=1) + model.intercept_
+        contrib[total_col] = contrib[features].sum(axis=1) + model.intercept_
         pos_frames.append(contrib)
     result = pd.concat(pos_frames, ignore_index=True)
     return result.set_index('full_name')

@@ -125,15 +125,15 @@ def horizon_path(anchor_gw):
 
 
 def run_forecast(anchor_gw):
-    # The board keeps its own model whatever the weekly defaults are: a longer memory and the
-    # full fixture adjustment, without transfers.
+    # The board keeps its own model whatever the weekly defaults are: one memory length, a
+    # long one, and the full fixture adjustment, without transfers.
     # The output path must be absolute: transfer/ resolves relative ones inside itself,
     # which would overwrite the weekly predictions.
     print("Running the forecast...", flush=True)
     subprocess.run([
         sys.executable, str(TRANSFER_DIR / "predict_gw_scores.py"),
         "--pred-gw", str(anchor_gw), "--end-gw", str(LAST_GW), "--pred-year", "27",
-        "--alpha", str(ALPHA), "--fixture-weight", "1.0", "--transfers", "off", "--skip-eval",
+        "--form", "single", "--alpha", str(ALPHA), "--fixture-weight", "1.0", "--transfers", "off", "--skip-eval",
         "--output-dir", str(FORECAST_DIR.resolve()),
     ], cwd=TRANSFER_DIR, check=True)
     FORECAST_INFO.write_text(json.dumps(

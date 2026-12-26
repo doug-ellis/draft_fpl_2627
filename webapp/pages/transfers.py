@@ -329,7 +329,7 @@ def page_server(input, output, session):
             adjusted = final / playing if playing else None
             forecast.append(ui.tags.tr(
                 ui.tags.td(f"GW{gw}"), ui.tags.td(fixture_strip(w, p["club"], [gw])), ui.tags.td(number(base), class_="num"),
-                ui.tags.td(f"×{adjusted / base:.2f}" if adjusted is not None and base else "–", class_="num"),
+                ui.tags.td(f"×{adjusted / base:.2f}" if adjusted is not None and base >= 0.1 else "–", class_="num"),
                 ui.tags.td(f"{playing:.0%}", class_="num"), ui.tags.td(ui.strong(points(final)), class_="num")))
         log = [ui.tags.tr(
             ui.tags.td(f"GW{m['gw']}"), ui.tags.td(f"{m['opponent']} ({m['venue']})"),

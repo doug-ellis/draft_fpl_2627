@@ -14,6 +14,7 @@ ROOT = Path(__file__).resolve().parent.parent.parent
 sys.path[:0] = [str(ROOT / "transfer"), str(ROOT / "midseason_draft")]
 import predict_gw_scores as predict
 import prepare
+import two_speed
 import wrangle_data_funcs as wrangle
 
 POSITIONS = ["GK", "DEF", "MID", "FWD"]
@@ -53,6 +54,7 @@ def test_draft_board_keeps_its_own_model(monkeypatch, tmp_path):
     monkeypatch.setattr(prepare, "FORECAST_INFO", tmp_path / "forecast_info.json")
     prepare.run_forecast(20)
     args = commands[0]
+    assert args[args.index("--form") + 1] == "single"
     assert args[args.index("--fixture-weight") + 1] == "1.0"
     assert args[args.index("--transfers") + 1] == "off"
 
@@ -104,7 +106,8 @@ def make_season(year, n_gws):
             for n, position in enumerate(SQUAD):
                 sold = int(rng.integers(0, 400))
                 rows.append({"name": f"First{club} Last{n}", "element": club * 10 + n, "position": position, "team": CLUBS[club],
-                             "gw": gw, "opponent_team": opponent + 1, "was_home": home, "minutes": 90,
+                             "gw": gw, "fixture": gw * 100 + min(club, opponent), "kickoff_time": f"2026-08-{gw:02d}T15:00:00Z",
+                             "opponent_team": opponent + 1, "was_home": home, "minutes": 90,
                              "team_h_score": goals[club if home else opponent], "team_a_score": goals[opponent if home else club],
                              **{stat: rng.random() for stat in STATS}, "total_points": 6 - sold / 80 + rng.random(),
                              "transfers_in": 0, "transfers_out": sold, "transfers_balance": -sold, "selected": 1000})
@@ -133,14 +136,14 @@ class Response:
 def run(monkeypatch, tmp_path):
     """Runs the forecast for GW14-16. Returns the horizon table and the folder it wrote to."""
     names = {n + 1: club for n, club in enumerate(CLUBS)}
-    fixture_dict = lambda gw, year: {CLUBS[club]: CLUBS[opponent] for club, (opponent, _) in opponents(gw).items()}
+    venues = lambda gw, year: {CLUBS[club]: (CLUBS[opponent], int(home)) for club, (opponent, home) in opponents(gw).items()}
     strength = pd.DataFrame(1000, index=CLUBS, columns=[f"strength_{stat}_{venue}" for stat in ("overall", "attack", "defence")
                                                         for venue in ("home", "away")])
     monkeypatch.setattr(wrangle, "import_data_from_vastaav", make_season)
     monkeypatch.setattr(wrangle, "get_teamcodes", lambda year: names)
     monkeypatch.setattr(wrangle, "get_team_strength_df", lambda year: strength)
-    monkeypatch.setattr(wrangle, "get_fixture_dict", fixture_dict)
-    monkeypatch.setattr(predict, "get_fixture_dict", fixture_dict)
+    monkeypatch.setattr(predict, "get_teamcodes", lambda year: names)
+    monkeypatch.setattr(predict, "get_fixture_venues", venues)
     monkeypatch.setattr(predict, "fetch_ownership_and_bootstrap", lambda league_id, session: (
         pd.DataFrame({"full_name": ["first0_last0"], "owner": [1]}), {"data": [{"id": 38}]}))
 
@@ -165,8 +168,9 @@ def test_training_rows_use_the_target_gameweeks_transfers(run):
         assert row.buy == 0
 
 
-def test_only_the_first_gameweek_changes(run, tmp_path):
-    on, off = run("on"), run("off", "--transfers", "off")
+@pytest.mark.parametrize("form", ["single", "two-speed"])
+def test_only_the_first_gameweek_changes(run, tmp_path, form):
+    on, off = run("on", "--form", form), run("off", "--form", form, "--transfers", "off")
     old = list(off.columns)
     assert [c for c in on if c not in old] == [
         "gw14_predicted_points_no_transfers", "gw14_predicted_points_adj_no_transfers", "gw14_sell", "gw14_buy",
@@ -184,7 +188,8 @@ def test_only_the_first_gameweek_changes(run, tmp_path):
     assert on.loc[sold, "gw14_predicted_points"] < on.loc[sold, "gw14_predicted_points_no_transfers"]
     parts = pd.read_csv(tmp_path / "on" / "feature_contributions" / "feature_contributions_gw14.csv").set_index("full_name")
     assert parts.loc[sold, "sell"] < 0
-    assert parts.loc[sold, "predicted_points"] == pytest.approx(on.loc[sold, "gw14_predicted_points"])
+    total = "predicted_points" if form == "single" else "predicted_points_adj"
+    assert parts.loc[sold, total] == pytest.approx(on.loc[sold, f"gw14_{total}"])
     simple = pd.read_csv(tmp_path / "on" / "predictions" / "predicted_gw14_simple.csv")
     assert list(simple) == list(pd.read_csv(tmp_path / "off" / "predictions" / "predicted_gw14_simple.csv"))
 
@@ -214,8 +219,117 @@ def test_almost_constant_feature_cannot_swamp_a_forecast():
         ewma_total_points=1.0, ewma_team_goals=1.0, ewma_team_points=1.0, ewma_team_goals_nw_opponent=1.0,
         ewma_team_points_nw_opponent=1.0, sell=0.0, buy=0.0, year=2025)
     training_df["red_cards"] = training_df["total_points_nw"] / 100_000
-    features, model_dict, scaler_dict = predict.fit_first_week_model(training_df, "elasticnet")
+    features, model_dict, scaler_dict = predict.fit_light_model(
+        training_df, predict.get_features() + predict.TRANSFER_FEATURES, "elasticnet")
     club = training_df.head(len(SQUAD))  # the goalkeeper is first
     forecast = lambda df: predict.predict_scores(df.copy(), features, model_dict, scaler_dict)["predicted_points"].iloc[0]
     before = forecast(club)
     assert forecast(club.assign(red_cards=0.6)) == before and abs(before) < 20
+
+
+# --- Two-speed ---
+
+def two_speed_data(season_df):
+    season_df = wrangle.add_team_data(season_df.assign(full_name=season_df["name"].map(wrangle.clean_name)))
+    return season_df, {n + 1: club for n, club in enumerate(CLUBS)}
+
+
+def test_features_and_their_smoothing():
+    assert len(two_speed.ABILITY_STATS) == 24 and "xP" not in two_speed.FEATURES
+    assert set(two_speed.PLAYER_FEATURES[:24]) == {f for f in predict.get_features() if f != "xP" and "ewma_team" not in f}
+    season_df, _ = two_speed_data(make_season(25, 3))
+    season_df["minutes"] = season_df["gw"].map({1: 90, 2: 0, 3: 30})
+    last = two_speed.get_player_form(season_df).query("gw == 3").iloc[0]
+    assert last["minutes"] == pytest.approx((90 * 0.81 + 0 * 0.9 + 30) / (0.81 + 0.9 + 1))
+    assert last["fast_minutes"] == pytest.approx(90 * 0.16 + 30 * 0.6)
+    assert last["mid_minutes"] == pytest.approx(90 * 0.49 + 30 * 0.3)
+    assert last["last_minutes"] == 30
+
+
+def test_team_strength():
+    season_df, names = two_speed_data(make_season(25, 1))
+    strengths = two_speed.get_team_strengths(season_df, names).set_index("team")
+    opponent, _ = opponents(1)[0]
+    for club, other in ((0, opponent), (opponent, 0)):
+        rows = season_df[season_df["team"] == CLUBS[club]]
+        attack = 0.7 * rows["expected_goals"].sum() + 0.3 * rows["team_goals"].iloc[0]
+        assert strengths.loc[CLUBS[club], "attack"] == pytest.approx(attack)
+        assert strengths.loc[CLUBS[other], "defence"] == pytest.approx(attack)  # higher is worse
+
+
+def test_future_matches_do_not_change_earlier_features():
+    season_df, names = two_speed_data(make_season(25, 14))
+    changed = season_df.copy()
+    changed.loc[changed["gw"] >= 13, ["minutes", "expected_goals", "total_points", "team_goals", "starts"]] = 50.0
+    snapshots = [two_speed.take_snapshot(two_speed.get_player_form(df), two_speed.get_team_strengths(df, names), 13)
+                 for df in (season_df, changed)]
+    for before, after in zip(*snapshots):
+        pd.testing.assert_frame_equal(before, after)
+    # A training row for a GW13 match may only see that match's points.
+    rows = [two_speed.get_season_training_df(df, names).query("gw == 12")[two_speed.FEATURES] for df in (season_df, changed)]
+    assert len(rows[0])
+    pd.testing.assert_frame_equal(*rows)
+
+
+def test_training_rows_use_the_next_opponent_and_venue():
+    season_df, names = two_speed_data(make_season(25, 18))
+    strengths = two_speed.get_team_strengths(season_df, names).set_index(["team", "gw"])
+    df = two_speed.get_season_training_df(season_df, names)
+    points = season_df.set_index(["full_name", "gw"])
+    assert sorted(df["gw"].unique()) == list(range(11, 18))
+    for row in df[df["full_name"] == "first2_last1"].itertuples():
+        opponent, home = opponents(row.gw + 1)[2]
+        assert row.home == home
+        assert row.total_points_nw == points.loc[("first2_last1", row.gw + 1), "total_points"]
+        # Every club plays every week, so strength before the next match is strength after this one.
+        assert (row.own_attack, row.own_defence) == tuple(strengths.loc[(CLUBS[2], row.gw), ["attack", "defence"]])
+        assert (row.opp_attack, row.opp_defence) == tuple(strengths.loc[(CLUBS[opponent], row.gw), ["attack", "defence"]])
+        target = points.loc[("first2_last1", row.gw + 1)]
+        assert row.sell == pytest.approx(min(target["transfers_out"] / (1000 + target["transfers_out"] + 2.4), 0.5))
+
+
+def test_club_without_a_match_last_week_keeps_its_strengths():
+    season_df, names = two_speed_data(make_season(25, 12))
+    fixture = season_df.query("gw == 12 and team == 'Club1'")["fixture"].iloc[0]
+    season_df = season_df[season_df["fixture"] != fixture]
+    strengths = two_speed.get_team_strengths(season_df, names)
+    _, latest = two_speed.take_snapshot(two_speed.get_player_form(season_df), strengths, 13)
+    assert set(latest.index) == set(CLUBS) and latest.notna().all().all()
+    assert latest.loc["Club1", "attack"] == strengths.query("team == 'Club1' and gw == 11")["attack"].iloc[0]
+
+
+def test_two_speed_outputs(run, tmp_path):
+    two, single = run("two"), run("single", "--form", "single")
+    assert set(single.columns) == set(two.columns)
+    folder = "predictions/predicted_gw15.csv"
+    new, old = pd.read_csv(tmp_path / "two" / folder), pd.read_csv(tmp_path / "single" / folder)
+    assert set(old.columns) <= set(new.columns)
+    assert (tmp_path / "two" / "fixture_difficulty" / "fixture_difficulty_gw15.csv").exists()
+    # The fixture is in the model, so the ratio describes it rather than being applied on top.
+    expected = (new["predicted_points_adj"] / new["predicted_points"]).where(new["predicted_points"] >= 0.1, 1)
+    assert new["fixture_diff_index"].tolist() == pytest.approx(expected.tolist())
+    assert not np.allclose(new["predicted_points_adj"], new["predicted_points"])
+
+
+@pytest.mark.parametrize("option", [["--alpha", "0.6"], ["--rolling-gws", "4"], ["--avg-type", "ewma"], ["--fixture-weight", "0"]])
+def test_single_only_options(monkeypatch, capsys, option):
+    monkeypatch.setattr(sys, "argv", ["predict", "--pred-gw", "14", *option])
+    with pytest.raises(SystemExit):
+        predict.parse_args()
+    assert f"{option[0]} can only be used with --form single" in capsys.readouterr().err
+    monkeypatch.setattr(sys, "argv", ["predict", "--pred-gw", "14", "--form", "single", *option])
+    assert predict.parse_args().form == "single"
+
+
+def test_single_defaults(monkeypatch):
+    monkeypatch.setattr(sys, "argv", ["predict", "--pred-gw", "14", "--form", "single"])
+    args = predict.parse_args()
+    assert (args.alpha, args.rolling_gws, args.avg_type, args.fixture_weight) == (0.6, 4, "ewma", 0.5)
+
+
+def test_fixture_venues(monkeypatch):
+    fixtures = [{"event": 14, "team_h": 1, "team_a": 2}, {"event": 15, "team_h": 2, "team_a": 1}]
+    monkeypatch.setattr(wrangle, "get_teamcodes", lambda year: {1: "A", 2: "B"})
+    monkeypatch.setattr(wrangle.requests, "get", lambda url, timeout: Response(fixtures))
+    assert wrangle.get_fixture_venues(14, 27) == {"A": ("B", 1), "B": ("A", 0)}
+    assert wrangle.get_fixture_dict(15, 27) == {"A": "B", "B": "A"}
