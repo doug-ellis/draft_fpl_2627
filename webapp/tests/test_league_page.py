@@ -75,6 +75,15 @@ def test_move_bar(points, longest, width):
     assert f"width: {width}" in str(league.move_bar("Saka", "Doug · GW1", points, longest, 1))
 
 
+def test_week_chart():
+    def row(owner, points, rival, rival_points, league_points):
+        return {"owner": owner, "points": points, "rival": rival, "rival_points": rival_points, "league_points": league_points}
+    html = str(league.week_chart([row("A", 20, "B", 40, 0), row("B", 40, "A", 20, 3), row("C", 30, "D", 30, 1)]))
+    assert re.findall(r'tip-row (won|lost|drew)"', html) == ["won", "drew", "lost"]
+    assert re.findall(r"height: ([\d.]+)%", html) == ["100.0", "75.0", "50.0"]
+    assert "Beat A (20)" in html and "Drew with D (30)" in html and "Lost to B (40)" in html
+
+
 def test_split_bar():
     html = str(league.split_bar("Saka", "Saka", "", {"points": 30, "kept": 10, "after": 20}, 40))
     assert 'class="kept" style="width: 25.0%"' in html and 'class="after" style="width: 50.0%"' in html

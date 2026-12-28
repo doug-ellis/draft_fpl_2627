@@ -107,7 +107,19 @@ table.players { width: 100%; }
 .league-section { margin-bottom: 1rem; } .tab-note { margin: .75rem 0; }
 .move { display: grid; grid-template-columns: 9.5rem minmax(0, 1fr) 2.2rem; gap: .6rem; align-items: center; padding: .3rem 0; line-height: 1.25; }
 .move .muted { font-size: .8rem; } .move-points { text-align: right; font-variant-numeric: tabular-nums; }
-.move-fill { height: 14px; border-radius: 0 4px 4px 0; background: #14803c; } .shame .move-fill { background: #c62828; }
+.move-fill { height: 14px; border-radius: 0 4px 4px 0; background: #14803c; } .shame .move-fill, .lost .move-fill { background: #c62828; }
+.drew .move-fill { background: #7d8a96; }
+.week-chart { position: relative; display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); margin-top: 1rem; }
+.week-plot { display: flex; flex-direction: column; justify-content: flex-end; align-items: center; height: 13rem; padding-top: 1.6rem;
+  border-bottom: 1px solid var(--quiet); font-variant-numeric: tabular-nums; }
+.week-plot > * { flex: none; } .week-plot .move-fill { width: 60%; max-width: 48px; border-radius: 4px 4px 0 0; }
+.week-name, .week-result, .week-letter { text-align: center; line-height: 1.25; } .week-name { margin-top: .35rem; }
+.week-result { font-size: .8rem; padding: 0 .25rem; } .week-letter { display: none; }
+/* The numbers go in the top right corner, above the lowest scores. */
+.week-chart .tip-row { position: static; } .week-chart .tip { bottom: auto; top: 0; }
+@media (max-width: 800px) { .week-result { display: none; } .week-letter { display: block; } }
+@media (max-width: 600px) { .week-name { writing-mode: vertical-rl; transform: rotate(180deg); height: 4.2rem; width: 100%; display: flex; align-items: center;
+  justify-content: flex-end; font-size: .9rem; } }
 .award-head { display: flex; flex-wrap: wrap; justify-content: space-between; gap: .5rem; } .award-head .form-group { margin: 0; }
 .awards { display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: .75rem; margin-top: .5rem; }
 .award { border: 1px solid var(--line); border-top: 4px solid var(--mine); border-radius: 8px; padding: .75rem; }

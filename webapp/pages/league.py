@@ -162,6 +162,24 @@ def split_bar(title, name, detail, row, longest):
                   class_="move tip-row", tabindex="0", role="img", aria_label=f"{title}: {row['points']} points. {split}")
 
 
+def week_chart(week):
+    """An upright bar for each team's score, best first: green for a win, red for a loss, grey for a draw."""
+    outcomes = {3: ("won", "Beat", "W"), 1: ("drew", "Drew with", "D"), 0: ("lost", "Lost to", "L")}
+    longest = max(r["points"] for r in week)
+
+    def column(r):
+        kind, verb, letter = outcomes[r["league_points"]]
+        height = max(r["points"], 0) / longest * 100 if longest > 0 else 0
+        result = f"{verb} {r['rival']} ({r['rival_points']})"
+        return ui.div(
+            ui.div(ui.strong(r["points"]), ui.div(class_="move-fill", style=f"height: {height:.1f}%"), class_="week-plot"),
+            ui.div(ui.strong(r["owner"]), class_="week-name"),
+            ui.div(result, class_="muted week-result"), ui.div(letter, class_="muted week-letter"),
+            ui.div(ui.strong(f"{r['owner']}: {r['points']}"), ui.div(result), class_="tip"),
+            class_=f"week-bar tip-row {kind}", tabindex="0", role="img", aria_label=f"{r['owner']}: {r['points']} points. {result}")
+    return ui.div(*[column(r) for r in sorted(week, key=lambda r: -r["points"])], class_="week-chart tip-rows")
+
+
 @module.server
 def page_server(input, output, session):
     loaded = reactive.value(None)  # a League, or an error message
@@ -208,8 +226,10 @@ def page_server(input, output, session):
     def awards():
         if note := coming_soon():
             return note
-        found = stats.weekly_awards(league().results, int(req(input.gw())))
-        return ui.div(*[award_card(name, found[name]) for name in AWARDS if found[name]], class_="awards")
+        gw = int(req(input.gw()))
+        found = stats.weekly_awards(league().results, gw)
+        return ui.div(ui.div(*[award_card(name, found[name]) for name in AWARDS if found[name]], class_="awards"),
+                      week_chart([r for r in league().results if r["gw"] == gw]))
 
     @render.ui
     def luck():
