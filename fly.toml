@@ -1,5 +1,5 @@
 # Change this to a free name. It becomes the address: https://<app>.fly.dev
-app = "CHANGE-ME"
+app = "cottenham-conference-league"
 primary_region = "lhr"
 
 [env]
