@@ -28,6 +28,12 @@ def flag(player):
     return ui.span(f"⚠ {player['news'] or 'status ' + player['status']}", class_="flag")
 
 
+def return_note(player):
+    """How a long absence changed the points. Missing on players added by hand and on older boards."""
+    note = player.get("return_note")
+    return ui.span(note, class_="return-note") if note else None
+
+
 def position_badge(position):
     return ui.span(position, class_=f"pos pos-{position}")
 
@@ -54,7 +60,7 @@ def player_table(ns, players, session):
         else:
             action = pick_button(ns, p, "Pick")
         rows.append(ui.tags.tr(
-            ui.tags.td(ui.strong(p["name"]), ui.span(p["full_name"], class_="full-name"), flag(p)),
+            ui.tags.td(ui.strong(p["name"]), ui.span(p["full_name"], class_="full-name"), flag(p), return_note(p)),
             ui.tags.td(position_badge(p["position"])),
             ui.tags.td(p["club"], class_="club"),
             ui.tags.td(f"{p['ros_points']:.1f}", class_="num"),
@@ -354,6 +360,7 @@ def page_server(input, output, session):
                 ui.div(best["name"], " ", position_badge(best["position"]), class_="best-name"),
                 ui.div(f"{best['club']} · {best['ros_points']:.1f} points · VOR {best['vor']:.1f}"),
                 flag(best),
+                return_note(best),
                 ui.div(f"Next best by VOR: {others}", class_="muted")),
             pick_button(ns, best, f"Pick {best['name']}", "btn btn-success btn-lg"),
             class_="recommendation")

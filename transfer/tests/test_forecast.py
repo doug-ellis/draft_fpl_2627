@@ -51,12 +51,17 @@ def test_fixture_weight(kwargs, multipliers):
 def test_draft_board_keeps_its_own_model(monkeypatch, tmp_path):
     commands = []
     monkeypatch.setattr(subprocess, "run", lambda args, **kwargs: commands.append(args))
-    monkeypatch.setattr(prepare, "FORECAST_INFO", tmp_path / "forecast_info.json")
+    monkeypatch.setattr(prepare, "FORECAST_INFO", tmp_path / "info1.json")
+    monkeypatch.setattr(prepare, "SKIP_ABSENCES_INFO", tmp_path / "info2.json")
     prepare.run_forecast(20)
-    args = commands[0]
-    assert args[args.index("--form") + 1] == "single"
-    assert args[args.index("--fixture-weight") + 1] == "1.0"
-    assert args[args.index("--transfers") + 1] == "off"
+    plain, skipping = commands
+    for args in commands:
+        assert args[args.index("--form") + 1] == "single"
+        assert args[args.index("--fixture-weight") + 1] == "1.0"
+        assert args[args.index("--transfers") + 1] == "off"
+        assert Path(args[args.index("--output-dir") + 1]).is_absolute()
+    assert "--skip-absences" not in plain and "--skip-absences" in skipping
+    assert plain[plain.index("--output-dir") + 1] != skipping[skipping.index("--output-dir") + 1]
 
 
 # --- Transfer features ---
@@ -144,6 +149,7 @@ def run(monkeypatch, tmp_path):
     monkeypatch.setattr(wrangle, "get_team_strength_df", lambda year: strength)
     monkeypatch.setattr(predict, "get_teamcodes", lambda year: names)
     monkeypatch.setattr(predict, "get_fixture_venues", venues)
+    monkeypatch.setattr(predict, "get_live_fixture_rounds", lambda gw, year: [venues(gw, year)])
     monkeypatch.setattr(predict, "fetch_ownership_and_bootstrap", lambda league_id, session: (
         pd.DataFrame({"full_name": ["first0_last0"], "owner": [1]}), {"data": [{"id": 38}]}))
 
@@ -248,6 +254,147 @@ def test_features_and_their_smoothing():
     assert last["last_minutes"] == 30
 
 
+def with_matches(season_df, name, matches):
+    """matches: gameweek -> values to set for one player, who otherwise has no cards."""
+    season_df = season_df.copy()
+    player = season_df["full_name"] == name
+    season_df.loc[player, ["red_cards", "yellow_cards"]] = 0
+    for gw, values in matches.items():
+        season_df.loc[player & (season_df["gw"] == gw), list(values)] = list(values.values())
+    return season_df
+
+
+BANNED = "first2_last1"
+OUT = {"minutes": 0, "starts": 0, "total_points": 0}
+
+
+def missed_gws(matches, n_gws=38):
+    season_df = with_matches(two_speed_data(make_season(25, n_gws))[0], BANNED, matches)
+    # Shuffled, because the result must line up with the rows it was given.
+    season_df = season_df.sample(frac=1, random_state=1)
+    missed = two_speed.missed_through_ban(season_df)
+    assert missed.index.equals(season_df.index) and missed.dtype == bool
+    assert not missed[season_df["full_name"] != BANNED].any()
+    return sorted(season_df.loc[missed, "gw"])
+
+
+@pytest.mark.parametrize("n_missed", [1, 2, 3])
+def test_form_after_a_red_card_ban_is_as_before_it(n_missed):
+    season_df, names = two_speed_data(make_season(25, 10 + n_missed))
+    season_df = with_matches(season_df, BANNED, {10: {"red_cards": 1}, **{11 + n: OUT for n in range(n_missed)}})
+    strengths = two_speed.get_team_strengths(season_df, names)
+    form = lambda df, gw: two_speed.take_snapshot(two_speed.get_player_form(df), strengths, gw)[0].loc[BANNED]
+    after = form(season_df[~two_speed.missed_through_ban(season_df)], 11 + n_missed)
+    pd.testing.assert_series_equal(after, form(season_df, 11))
+    assert after["last_minutes"] == 90 and form(season_df, 11 + n_missed)["last_minutes"] == 0
+
+
+@pytest.mark.parametrize("matches, expected", [
+    ({10: {"red_cards": 1}, 11: OUT, 12: OUT, 13: OUT, 14: OUT}, [11, 12, 13]),  # then left out
+    ({10: {"red_cards": 1}, 11: OUT, 13: OUT}, [11]),  # playing in GW12 ends the ban
+    ({**{gw: {"yellow_cards": 1} for gw in (1, 2, 3, 4, 19)}, 20: OUT, 21: OUT}, [20]),
+    ({**{gw: {"yellow_cards": 1} for gw in (1, 2, 3, 4, 20)}, 21: OUT}, []),
+    ({**{gw: {"yellow_cards": 1} for gw in (*range(1, 10), 32)}, 33: OUT, 34: OUT, 35: OUT}, [33, 34]),
+    ({**{gw: {"yellow_cards": 1} for gw in (*range(1, 10), 33)}, 34: OUT}, []),
+    ({10: OUT, 11: OUT}, []),  # no cards
+])
+def test_matches_missed_through_a_ban(matches, expected):
+    assert missed_gws(matches) == expected
+
+
+def test_bans_change_only_the_player_form_of_the_two_speed_forecast(run, monkeypatch):
+    """GW13 is missed after a red card in GW12. The other clubs and the training data do not change."""
+    def season(year, n_gws):
+        df = make_season(year, n_gws)
+        if year != 27:
+            return df
+        df = with_matches(df.assign(full_name=df["name"].map(wrangle.clean_name)), BANNED, {12: {"red_cards": 1}, 13: OUT})
+        return df.drop(columns="full_name")
+    monkeypatch.setattr(wrangle, "import_data_from_vastaav", season)
+    seen = []
+    get_strengths = two_speed.get_team_strengths
+    monkeypatch.setattr(two_speed, "get_team_strengths", lambda df, names: seen.append(len(df)) or get_strengths(df, names))
+
+    fixed = run("fixed", "--transfers", "off")
+    full_season = 13 * len(CLUBS) * len(SQUAD)
+    assert seen[-1] == full_season
+    single = run("single", "--form", "single", "--transfers", "off")
+    ignore_bans = lambda df: pd.Series(False, index=df.index)
+    monkeypatch.setattr(two_speed, "missed_through_ban", ignore_bans)
+    old = run("old", "--transfers", "off")
+    assert seen[-1] == full_season
+    pd.testing.assert_frame_equal(fixed.drop(index=BANNED), old.drop(index=BANNED))
+    points = [f"gw{gw}_predicted_points_adj" for gw in (14, 15, 16)]
+    assert (fixed.loc[BANNED, points] != old.loc[BANNED, points]).all()
+
+    monkeypatch.setattr(two_speed, "missed_through_ban", lambda df: pytest.fail("single does not look at bans"))
+    pd.testing.assert_frame_equal(single, run("single again", "--form", "single", "--transfers", "off"))
+
+
+# --- Long absences ---
+
+def absent_gws(minutes_by_gw, n_gws=16):
+    season_df = with_matches(two_speed_data(make_season(25, n_gws))[0], BANNED,
+                             {gw: {"minutes": minutes} for gw, minutes in minutes_by_gw.items()})
+    season_df = season_df.sample(frac=1, random_state=1)
+    missed = wrangle.missed_long_absence(season_df)
+    assert missed.index.equals(season_df.index) and missed.dtype == bool
+    assert not missed[season_df["full_name"] != BANNED].any()
+    return sorted(season_df.loc[missed, "gw"])
+
+
+@pytest.mark.parametrize("minutes, expected", [
+    ({8: 0, 9: 0, 10: 0}, [8, 9, 10]),
+    ({8: 0, 9: 0}, []),
+    ({14: 0, 15: 0, 16: 0}, [14, 15, 16]),  # still out
+    ({**{gw: 59 for gw in range(1, 8)}, 8: 0, 9: 0, 10: 0}, []),  # a substitute
+    ({1: 0, 2: 0, 3: 0, 4: 0}, []),  # no form before it
+    ({3: 0, 4: 0, 5: 0}, []),  # only 2 matches before it
+    ({4: 0, 5: 0, 6: 0}, [4, 5, 6]),
+    ({5: 0, 6: 0, 7: 0, 13: 0, 14: 0, 15: 0}, [5, 6, 7, 13, 14, 15]),
+])
+def test_long_absences(minutes, expected):
+    assert absent_gws(minutes) == expected
+
+
+def test_skip_absences_changes_only_the_form_of_players_with_one(run, monkeypatch):
+    """GW10-13 are missed. The form should be as after GW9, with the team columns still from GW13."""
+    def season(year, n_gws):
+        df = make_season(year, n_gws)
+        if year != 27:
+            return df
+        df = with_matches(df.assign(full_name=df["name"].map(wrangle.clean_name)), BANNED, {gw: OUT for gw in range(10, 14)})
+        return df.drop(columns="full_name")
+    monkeypatch.setattr(wrangle, "import_data_from_vastaav", season)
+
+    plain, opponents_plain = predict.build_prediction_snapshot(27, 14, "ewma", 0.1)
+    skipping, opponents_skipping = predict.build_prediction_snapshot(27, 14, "ewma", 0.1, skip_absences=True)
+    before, _ = predict.build_prediction_snapshot(27, 10, "ewma", 0.1)
+    pd.testing.assert_frame_equal(opponents_plain, opponents_skipping)
+    is_absent = plain["full_name"] == BANNED
+    pd.testing.assert_frame_equal(plain[~is_absent], skipping[~is_absent])
+    form = [{"total_points": "ewma_total_points"}.get(col, col) for col in wrangle.PLAYER_VALUE_COLS]
+    pd.testing.assert_frame_equal(plain.drop(columns=form), skipping.drop(columns=form))
+    now, then = (df.set_index("full_name").loc[BANNED, form].astype(float) for df in (skipping, before))
+    pd.testing.assert_series_equal(now, then)
+    assert now["minutes"] == 90 and plain.set_index("full_name").loc[BANNED, "minutes"] < 90
+
+    options = ["--form", "single", "--alpha", "0.1", "--transfers", "off"]
+    skipped = run("skip", *options, "--skip-absences")
+    monkeypatch.setattr(wrangle, "missed_long_absence", lambda df: pytest.fail("only used with --skip-absences"))
+    normal = run("normal", *options)
+    pd.testing.assert_frame_equal(skipped.drop(index=BANNED), normal.drop(index=BANNED))
+    assert skipped.loc[BANNED, "gw14_predicted_points"] != normal.loc[BANNED, "gw14_predicted_points"]
+
+
+@pytest.mark.parametrize("options", [[], ["--form", "single", "--avg-type", "rolling"]])
+def test_skip_absences_needs_single_and_ewma(monkeypatch, capsys, options):
+    monkeypatch.setattr(sys, "argv", ["predict", "--pred-gw", "14", "--skip-absences", *options])
+    with pytest.raises(SystemExit):
+        predict.parse_args()
+    assert "--skip-absences can only be used with" in capsys.readouterr().err
+
+
 def test_team_strength():
     season_df, names = two_speed_data(make_season(25, 1))
     strengths = two_speed.get_team_strengths(season_df, names).set_index("team")
@@ -302,7 +449,8 @@ def test_club_without_a_match_last_week_keeps_its_strengths():
 
 def test_two_speed_outputs(run, tmp_path):
     two, single = run("two"), run("single", "--form", "single")
-    assert set(single.columns) == set(two.columns)
+    assert set(two.columns) - set(single.columns) == {"gw14_matches", "gw15_matches", "gw16_matches"}
+    assert set(single.columns) <= set(two.columns)
     folder = "predictions/predicted_gw15.csv"
     new, old = pd.read_csv(tmp_path / "two" / folder), pd.read_csv(tmp_path / "single" / folder)
     assert set(old.columns) <= set(new.columns)
@@ -311,6 +459,77 @@ def test_two_speed_outputs(run, tmp_path):
     expected = (new["predicted_points_adj"] / new["predicted_points"]).where(new["predicted_points"] >= 0.1, 1)
     assert new["fixture_diff_index"].tolist() == pytest.approx(expected.tolist())
     assert not np.allclose(new["predicted_points_adj"], new["predicted_points"])
+
+
+# --- Double and blank gameweeks ---
+
+def change_fixtures(monkeypatch, by_gw):
+    """by_gw: gameweek -> its list of rounds, for the weeks that differ from the round robin."""
+    usual = predict.get_live_fixture_rounds
+    monkeypatch.setattr(predict, "get_live_fixture_rounds", lambda gw, year: by_gw.get(gw) or usual(gw, year))
+
+
+def match(home, away):
+    return {home: (away, 1), away: (home, 0)}
+
+
+@pytest.mark.parametrize("transfers", ["on", "off"])
+def test_double_gameweek_is_the_sum_of_both_matches(run, tmp_path, monkeypatch, transfers):
+    first = {**match("Club1", "Club2"), **match("Club3", "Club4"), **match("Club5", "Club6")}
+    second = match("Club3", "Club1")
+    columns = [f"gw14_predicted_points{adj}{suffix}" for adj in ("", "_adj")
+               for suffix in (("", "_no_transfers") if transfers == "on" else ("",))]
+    results = {}
+    for name, rounds in (("one", [first]), ("other", [second]), ("both", [first, second])):
+        with monkeypatch.context() as patch:
+            change_fixtures(patch, {14: rounds})
+            results[name] = run(name, "--transfers", transfers)
+    one, other, both = results["one"], results["other"], results["both"]
+    twice = both["team"].isin(["Club1", "Club3"])
+    assert twice.sum() == 12 and both.index.is_unique and len(both) == 36
+    for column in columns:
+        np.testing.assert_allclose(both.loc[twice, column], (one[column] + other[column])[twice])
+        np.testing.assert_allclose(both.loc[~twice, column], one.loc[~twice, column])
+    assert both["gw14_matches"].tolist() == [2 if t else 1 for t in twice]
+    assert both["gw15_predicted_points_adj"].equals(one["gw15_predicted_points_adj"])
+
+    week = pd.read_csv(tmp_path / "both" / "predictions" / "predicted_gw14.csv").set_index("full_name")
+    assert week.index.is_unique
+    expected = (week["predicted_points_adj"] / week["predicted_points"]).where(week["predicted_points"] >= 0.1, 1)
+    np.testing.assert_allclose(week["fixture_diff_index"], expected)
+    parts = pd.read_csv(tmp_path / "both" / "feature_contributions" / "feature_contributions_gw14.csv").set_index("full_name")
+    assert parts.index.is_unique
+    np.testing.assert_allclose(parts["predicted_points_adj"], week["predicted_points_adj"][parts.index])
+    np.testing.assert_allclose(parts.drop(columns=["position", "team", "predicted_points_adj"]).sum(axis=1),
+                               parts["predicted_points_adj"])
+
+
+def test_blank_gameweek_has_no_forecast_and_no_matches(run, monkeypatch):
+    change_fixtures(monkeypatch, {15: [{**match("Club1", "Club2"), **match("Club3", "Club4")}]})
+    df = run("blank")
+    blank = df["team"].isin(["Club5", "Club6"])
+    assert df.loc[blank, "gw15_predicted_points"].isna().all() and (df.loc[blank, "gw15_matches"] == 0).all()
+    assert df.loc[~blank, "gw15_predicted_points"].notna().all() and (df.loc[~blank, "gw15_matches"] == 1).all()
+
+
+def test_single_form_never_uses_the_second_match(run, monkeypatch):
+    before = run("before", "--form", "single")
+    monkeypatch.setattr(predict, "get_live_fixture_rounds", lambda gw, year: pytest.fail("single counts one match a week"))
+    pd.testing.assert_frame_equal(before.drop(columns="transfers_fetched_at"),
+                                  run("after", "--form", "single").drop(columns="transfers_fetched_at"))
+
+
+def test_live_fixture_rounds(monkeypatch):
+    fixture = lambda event, home, away, day: {"event": event, "team_h": home, "team_a": away,
+                                              "kickoff_time": day and f"2027-02-{day}T15:00:00Z"}
+    fixtures = [fixture(24, 3, 1, "20"), fixture(24, 1, 2, "16"), fixture(24, 3, 4, "17"), fixture(25, 1, 4, "23"),
+                fixture(None, 2, 4, None)]
+    monkeypatch.setattr(wrangle, "get_teamcodes", lambda year: {1: "A", 2: "B", 3: "C", 4: "D"})
+    monkeypatch.setattr(wrangle.requests, "get", lambda url, timeout: Response(fixtures))
+    assert wrangle.get_live_fixture_rounds(24, 27) == [
+        {"A": ("B", 1), "B": ("A", 0), "C": ("D", 1), "D": ("C", 0)}, {"C": ("A", 1), "A": ("C", 0)}]
+    assert wrangle.get_live_fixture_rounds(25, 27) == [wrangle.get_fixture_venues(25, 27)]
+    assert wrangle.get_live_fixture_rounds(26, 27) == [{}]
 
 
 @pytest.mark.parametrize("option", [["--alpha", "0.6"], ["--rolling-gws", "4"], ["--avg-type", "ewma"], ["--fixture-weight", "0"]])

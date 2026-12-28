@@ -40,6 +40,27 @@ side by side. You choose the moves, and enter them on the FPL site yourself.
 - Ownership, waiver order and news are live, and refetched every 5 minutes or with Refresh. Forecasts come from
   `transfer/outputs/predictions`.
 
+**Planner** recommends moves for the next 6 gameweeks, or up to the redraft. It suggests, and you decide: nothing is
+sent to the FPL site.
+
+- It looks for the swaps that add most to your best XI, plus a tenth of the points on your bench. Each week counts half
+  as much as the one before, because forecasts get worse further ahead. A move has to add at least 0.25 on that scale.
+  The points shown on the page are plain forecast points, without the weights.
+- **Recommended moves** are in the order to claim them, biggest gain first. Backups drop the same player, and are only
+  given while waivers are open. **Add to plan** puts a move and its backups in the plan on the This week page.
+- The chance that a rival takes a player is how often other teams in this league took players of the same rank in
+  GW2-16 of 2026-27.
+- **Later** lists moves that add nothing to your next line-up, for players rivals rarely take. Waiting is a
+  convenience: in testing it scored about the same as moving straight away.
+- **Check first** lists moves that would drop an injured player who has the better forecast when fit. A player with no
+  known return date is forecast 0 in every week, so look up when he is due back before you decide.
+- **Gaps in your squad** are weeks in which a position has too few players likely to play, or a free agent would add a
+  point or more to your best XI. They describe your squad before any moves.
+
+The rule is in `planner.py`. Both pages share one plan and one set of live data, in `transfer_session.py`.
+
+A double gameweek counts both matches. If the fixtures have changed since the forecast was made, both pages say so.
+
 **Data** runs the scraper and the forecast (about 90 seconds each when tested), one job at a time. Each week, once the matches finish, press
 **Scrape, then forecast**. It is the same as `transfer/run_weekly_update.py`, and writes to the same places. The scraper
 only saves the gameweek that is live, so keep to the times shown.

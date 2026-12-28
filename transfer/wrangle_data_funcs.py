@@ -4,6 +4,16 @@ import unidecode
 from pathlib import Path
 from sklearn.preprocessing import StandardScaler
 
+PLAYER_VALUE_COLS = ['xP', 'assists', 'bonus', 'bps',
+       'clean_sheets', 'creativity', 'expected_assists',
+       'expected_goal_involvements', 'expected_goals',
+       'expected_goals_conceded', 'goals_conceded', 'goals_scored',
+       'ict_index', 'influence', 'minutes',
+       'own_goals', 'penalties_missed', 'penalties_saved',
+       'red_cards', 'saves', 'starts',
+       'threat', 'total_points', 'transfers_balance',
+       'transfers_in', 'transfers_out', 'value', 'yellow_cards']
+
 def import_data_from_vastaav(year, n_gws):
     year_range = f'20{year-1}-{year}'
     _local_root = Path(__file__).parent / "outputs" / "scraped_data" / "data"
@@ -206,21 +216,12 @@ def get_ewma_df(year, gw, ewma_alpha):
     # feature (home advantage is a real effect, currently not otherwise exposed).
     gw_df['was_home'] = get_was_home_bool(gw_df).astype(int)
 
-    player_value_cols = ['xP', 'assists', 'bonus', 'bps',
-       'clean_sheets', 'creativity', 'expected_assists',
-       'expected_goal_involvements', 'expected_goals',
-       'expected_goals_conceded', 'goals_conceded', 'goals_scored',
-       'ict_index', 'influence', 'minutes',
-       'own_goals', 'penalties_missed', 'penalties_saved',
-       'red_cards', 'saves', 'starts',
-       'threat', 'total_points', 'transfers_balance',
-       'transfers_in', 'transfers_out', 'value', 'yellow_cards']
     # Strength ratings and was_home are already stable/per-fixture values, not noisy
     # per-gw stats, so they're carried through unmodified rather than EWMA'd/rolled.
     strength_cols = ['team_strength_attack', 'team_strength_defence', 'team_strength_overall',
                       'opponent_strength_attack', 'opponent_strength_defence', 'opponent_strength_overall']
     merge_cols_players = ['full_name', 'gw', 'total_points', 'position', 'team', 'opponent_team', 'was_home', 'sell_gw', 'buy_gw'] + strength_cols
-    ewma_gw_df_players = ewma(gw_df, 'full_name', player_value_cols, ewma_alpha, {'total_points': 'ewma_total_points'}, merge_cols_players)
+    ewma_gw_df_players = ewma(gw_df, 'full_name', PLAYER_VALUE_COLS, ewma_alpha, {'total_points': 'ewma_total_points'}, merge_cols_players)
 
     gw_df_teams = get_teams_df(gw_df)
     team_value_cols = ['team_goals', 'team_points']
@@ -229,6 +230,30 @@ def get_ewma_df(year, gw, ewma_alpha):
                                                                             'team_points': 'ewma_team_points'}, merge_cols_teams)
     merged_ewma_df = merge_ewma_dfs(ewma_gw_df_players, ewma_gw_df_teams, year)
     return merged_ewma_df
+
+def missed_long_absence(season_df, min_missed=3, before=5, regular_minutes=60):
+    """True for each match in an absence: 3 or more matches in a row with 0 minutes, by a player who
+    averaged 60+ minutes over his last 5 matches (at least 3) before it. Needs a unique index."""
+    df = season_df.sort_values(['full_name', 'gw', 'kickoff_time'])
+    missed = pd.Series(False, index=df.index)
+    for _, minutes in df.groupby('full_name')['minutes']:
+        start = None
+        for i in range(len(minutes) + 1):
+            out = i < len(minutes) and minutes.iloc[i] == 0
+            if out and start is None:
+                start = i
+            elif not out and start is not None:
+                earlier = minutes.iloc[max(0, start - before):start]
+                if i - start >= min_missed and len(earlier) >= 3 and earlier.mean() >= regular_minutes:
+                    missed[minutes.index[start:i]] = True
+                start = None
+    return missed.reindex(season_df.index)
+
+def get_form_without_absences(season_df, ewma_alpha):
+    """Each player's form columns, by name, averaged over every match outside a long absence."""
+    form_df = ewma(season_df[~missed_long_absence(season_df)], 'full_name', PLAYER_VALUE_COLS, ewma_alpha,
+                   {'total_points': 'ewma_total_points'}, ['full_name'])
+    return form_df.drop_duplicates('full_name', keep='last').set_index('full_name')
 
 def get_rolling_df(year, gw, rolling_gws):
     gw_df = import_data_from_vastaav(year, gw)
@@ -241,21 +266,12 @@ def get_rolling_df(year, gw, rolling_gws):
     # feature (home advantage is a real effect, currently not otherwise exposed).
     gw_df['was_home'] = get_was_home_bool(gw_df).astype(int)
 
-    player_value_cols = ['xP', 'assists', 'bonus', 'bps',
-       'clean_sheets', 'creativity', 'expected_assists',
-       'expected_goal_involvements', 'expected_goals',
-       'expected_goals_conceded', 'goals_conceded', 'goals_scored',
-       'ict_index', 'influence', 'minutes',
-       'own_goals', 'penalties_missed', 'penalties_saved',
-       'red_cards', 'saves', 'starts',
-       'threat', 'total_points', 'transfers_balance',
-       'transfers_in', 'transfers_out', 'value', 'yellow_cards']
     # Strength ratings and was_home are already stable/per-fixture values, not noisy
     # per-gw stats, so they're carried through unmodified rather than EWMA'd/rolled.
     strength_cols = ['team_strength_attack', 'team_strength_defence', 'team_strength_overall',
                       'opponent_strength_attack', 'opponent_strength_defence', 'opponent_strength_overall']
     merge_cols_players = ['full_name', 'gw', 'total_points', 'position', 'team', 'opponent_team', 'was_home', 'sell_gw', 'buy_gw'] + strength_cols
-    ewma_gw_df_players = roll(gw_df, 'full_name', player_value_cols, {'total_points': 'ewma_total_points'}, merge_cols_players, rolling_gws)
+    ewma_gw_df_players = roll(gw_df, 'full_name', PLAYER_VALUE_COLS, {'total_points': 'ewma_total_points'}, merge_cols_players, rolling_gws)
 
     gw_df_teams = get_teams_df(gw_df)
     team_value_cols = ['team_goals', 'team_points']
@@ -289,6 +305,21 @@ def get_fixture_venues(gw, year):
     h_teams = fixtures_df_gw['team_h'].map(teamcode_dict)
     a_teams = fixtures_df_gw['team_a'].map(teamcode_dict)
     return {**{h: (a, 1) for h, a in zip(h_teams, a_teams)}, **{a: (h, 0) for h, a in zip(h_teams, a_teams)}}
+
+def get_live_fixture_rounds(gw, year):
+    """The gameweek's fixtures as a list of {team: (opponent, 1 if at home else 0)}, in the same form
+    as get_fixture_rounds() in backtest.py. There is a second dict only if a team plays twice."""
+    teamcode_dict = get_teamcodes(year)
+    fixtures = requests.get('https://fantasy.premierleague.com/api/fixtures/', timeout=20).json()
+    rounds = [{}]
+    for fixture in sorted((f for f in fixtures if f['event'] == gw), key=lambda f: f['kickoff_time'] or ''):
+        home, away = teamcode_dict[fixture['team_h']], teamcode_dict[fixture['team_a']]
+        venues = next((r for r in rounds if home not in r and away not in r), None)
+        if venues is None:
+            venues = {}
+            rounds.append(venues)
+        venues.update({home: (away, 1), away: (home, 0)})
+    return rounds
 
 def get_fixture_dict(gw, year):
     return {team: opponent for team, (opponent, _) in get_fixture_venues(gw, year).items()}

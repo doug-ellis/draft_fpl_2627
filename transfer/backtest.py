@@ -82,7 +82,7 @@ def forecast_season(year, training_df, two_speed_training_df):
         "two-speed with transfers": fit_light_model(
             two_speed_training_df, two_speed.FEATURES + TRANSFER_FEATURES, "elasticnet"),
     }
-    player_form_df = two_speed.get_player_form(season_df)
+    player_form_df = two_speed.get_player_form(season_df[~two_speed.missed_through_ban(season_df)])
     team_strengths_df = two_speed.get_team_strengths(season_df, team_names)
 
     weeks = []

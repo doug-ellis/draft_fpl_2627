@@ -23,6 +23,12 @@ REPLACEMENT_RANK = {"GK": 15, "DEF": 42, "MID": 45, "FWD": 22}
 # The redrafted squads play these gameweeks. GW19 is never counted.
 ROS_GWS = list(range(20, 39))
 
+# Credit for a long absence: how much of the drop in a player's forecast is given back, by price.
+NO_CREDIT_PRICE, FULL_CREDIT_PRICE = 4.5, 6.5
+# Games taken off a player with no starts since his latest long absence began.
+GAMES_OFF_STILL_OUT = 3
+GAMES_OFF_SUBSTITUTE_ONLY = 1
+
 # Fewest of each position in a legal starting XI (the game's own limits).
 XI_MINIMUM = {"GK": 1, "DEF": 3, "MID": 2, "FWD": 1}
 XI_SIZE = 11
@@ -48,6 +54,52 @@ def compute_ros_points(horizon_df):
     raw = horizon_df[raw_cols].set_axis(ROS_GWS, axis=1)
     fallback_weeks = (adj.isna() & raw.notna()).sum(axis=1)
     return adj.fillna(raw).fillna(0).sum(axis=1), fallback_weeks
+
+
+def price_credit(price):
+    return ((price - NO_CREDIT_PRICE) / (FULL_CREDIT_PRICE - NO_CREDIT_PRICE)).clip(0, 1)
+
+
+def apply_absence_credit(board_df):
+    """Gives players with a long absence some or all of what it took off their forecast.
+
+    Needs `price` and `missed` (blank if there was no long absence) and `skip_points`, the
+    forecast with absences left out. Adds `forecast` (the points before this), `credit` and
+    `credited`. Never lowers anyone."""
+    board_df = board_df.copy()
+    board_df["forecast"] = board_df["ros_points"]
+    board_df["credit"] = price_credit(board_df["price"]).where(board_df["missed"].notna())
+    gain = (board_df["skip_points"] - board_df["forecast"]).clip(lower=0)
+    board_df["ros_points"] += (board_df["credit"] * gain).fillna(0)
+    board_df["credited"] = board_df["ros_points"]
+    return board_df
+
+
+def apply_no_start_penalty(board_df, override_ids):
+    """Takes games off players with no starts since their latest long absence began, unless they
+    have an override, which replaces this. Adds `games_off`, and `return_note` for every player
+    changed by the credit or the penalty."""
+    board_df = board_df.copy()
+    counted = board_df["missed"].notna() & (board_df["status"] != "u")
+    no_starts = counted & (board_df["starts"] == 0) & ~board_df["player_id"].isin(override_ids)
+    board_df["games_off"] = 0
+    board_df.loc[no_starts, "games_off"] = GAMES_OFF_SUBSTITUTE_ONLY
+    board_df.loc[no_starts & (board_df["back"] == 0), "games_off"] = GAMES_OFF_STILL_OUT
+    board_df["ros_points"] *= (len(ROS_GWS) - board_df["games_off"]) / len(ROS_GWS)
+
+    changed = counted & ((board_df["credited"] != board_df["forecast"]) | (board_df["games_off"] > 0))
+    board_df["return_note"] = ""
+    for i, p in board_df[changed].iterrows():
+        board_df.at[i, "return_note"] = return_note(p)
+    return board_df
+
+
+def return_note(p):
+    since = f"{p['back']:.0f} back ({p['starts']:.0f} start{'' if p['starts'] == 1 else 's'})" if p["back"] else "still out"
+    note = f"missed {p['missed']:.0f}, {since}, £{p['price']:.1f}m: {p['forecast']:.1f} -> {p['credited']:.1f}"
+    if p["games_off"]:
+        note += f", less {p['games_off']} game{'' if p['games_off'] == 1 else 's'} = {p['ros_points']:.1f}"
+    return note
 
 
 def apply_overrides(board_df, overrides_df):

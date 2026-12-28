@@ -1,5 +1,6 @@
 import sys
 from collections import Counter
+from html import unescape
 from pathlib import Path
 
 import pandas as pd
@@ -8,7 +9,7 @@ import pytest
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 import main
-from pages import prepare_board
+from pages import live_draft, prepare_board
 
 import draft_logic as logic
 import draft_session as ds
@@ -172,3 +173,13 @@ def test_invalid_overrides_are_not_written(store, tmp_path, bad):
     with pytest.raises(ValueError):
         prepare_board.save_overrides([bad], board, path)
     assert path.read_text(encoding="utf-8") == "unchanged"
+
+
+def test_return_note_is_shown_next_to_the_player(store, monkeypatch):
+    monkeypatch.setattr(live_draft, "store", store)
+    store.start(False, ORDER)
+    players = [store.session.players[i] for i in (1, 2, 3)]
+    note = "missed 8, 4 back (3 starts), £7.5m: 46.6 -> 92.4"
+    players[0]["return_note"], players[1]["return_note"] = note, ""  # the third has none, as on an older board
+    html = str(live_draft.player_table(lambda name: name, players, store.session))
+    assert note in unescape(html) and html.count("return-note") == 1

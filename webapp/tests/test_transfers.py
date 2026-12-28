@@ -240,6 +240,13 @@ def test_week_stops_at_the_redraft(raw, tmp_path):
     assert week.players[1]["matches"][-1]["opponent"] == "TOT" and week.players[1]["before_fixtures"][17] == 3.0
 
 
+def test_suspended_player_has_his_normal_forecast_after_the_ban(raw, tmp_path):
+    write_forecast(tmp_path, raw)
+    raw["bootstrap"]["elements"][0].update(status="s", chance_of_playing_next_round=0, news="Suspended until 30 Dec")
+    week = build(raw, tmp_path)
+    assert [week.players[1]["points"][gw] for gw in week.next_gws(6)] == [0.0, 3.0, 3.0, 3.0, 3.0, 3.0]
+
+
 def test_missing_results_are_flagged(raw, tmp_path):
     write_forecast(tmp_path, raw)
     folder = write_results(tmp_path / "old", last_gw=15)
@@ -308,6 +315,26 @@ def test_blank_and_double_gameweeks_are_flagged(raw, tmp_path):
     write_forecast(tmp_path, raw)
     raw["fixtures"].append({**raw["fixtures"][0], "event": 18})
     assert any("GW18: 2 matches" in note for note in build(raw, tmp_path).notes)
+
+
+def test_fixture_note_compares_the_matches_counted_with_the_live_fixtures(raw, tmp_path):
+    path = write_forecast(tmp_path, raw)
+    raw["fixtures"].append({**raw["fixtures"][0], "event": 18})  # a double
+    raw["fixtures"] = [f for f in raw["fixtures"] if f["event"] != 19]  # and a blank
+    counted = {f"gw{gw}_matches": {18: 2, 19: 0}.get(gw, 1) for gw in range(17, 39)}
+    pd.read_csv(path).assign(**counted).to_csv(path, index=False)
+    assert build(raw, tmp_path).notes == []
+    pd.read_csv(path).assign(gw18_matches=1).to_csv(path, index=False)
+    note, = build(raw, tmp_path).notes
+    assert "Arsenal (GW18: 2 now, 1 in the forecast), Spurs (GW18" in note and "GW19" not in note
+    assert "again on the Data page" in note
+
+
+def test_a_blank_scores_nothing(raw, tmp_path):
+    path = write_forecast(tmp_path, raw)
+    pd.read_csv(path).assign(gw18_predicted_points=None, gw18_predicted_points_adj=None).to_csv(path, index=False)
+    player = build(raw, tmp_path).players[1]
+    assert [player["points"][gw] for gw in (17, 18, 19)] == [3, 0, 3]
 
 
 def test_player_without_a_forecast_is_named(raw, tmp_path):

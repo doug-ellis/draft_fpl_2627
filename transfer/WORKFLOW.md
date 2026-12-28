@@ -31,11 +31,16 @@ Optional flags:
   opponent on neutral ground, and `fixture_diff_index` is the first divided by the second (1 if
   `predicted_points` is below 0.1). The features are in `two_speed.py`.
   Goalkeepers' red cards are ignored, because there are too few to learn from.
+  Matches missed through suspension are left out of a player's form, so a ban does not make him
+  look like a non-starter. They are worked out from his league cards, so bans from cup matches
+  are not caught, and up to 3 missed matches after a red card count as the ban.
 - **`single`** is the earlier model, with one memory length for everything. `--alpha` (0.6),
   `--rolling-gws` (4), `--avg-type` (`ewma`) and `--fixture-weight` (0.5) only work with it.
   `--fixture-weight` is how much of the fixture adjustment to apply. That adjustment is a
   multiplier from 0.5 to 1.5 based on the opponent's last 10 games, which is noisy, so half of
   it is used by default. `1` applies all of it and `0` none.
+  `--skip-absences` (off by default, `ewma` only) leaves long absences out of each player's form. Only the mid-season
+  draft board uses it.
 
 The `fixture_difficulty` files keep the full multiplier, whichever is used. The mid-season draft
 board always uses `--form single` with `--fixture-weight 1.0`.
@@ -76,6 +81,11 @@ plus one combined summary covering the whole horizon:
   column per week) — useful both as a "best run-in" ranking and as a fixture-by-fixture
   view. A blank gameweek for a player shows up as `NaN` in that week's column and is
   excluded from the totals/average (via `n_gws_with_fixture`), not treated as a zero.
+  `gw<N>_matches` is the number of matches counted for the player's club.
+
+In a double gameweek each match is forecast separately, and every points column is the total of both.
+Other columns in `predicted_gw<gw>.csv`, such as the opponent, describe the first match. `--form single`
+still counts one match per club.
 
 Note: `latest_gw_tools.load_latest_outputs()` picks the *last* week of the horizon as
 "latest" (it takes `max(gws)` found among `predicted_gw*_simple.csv` files) — use

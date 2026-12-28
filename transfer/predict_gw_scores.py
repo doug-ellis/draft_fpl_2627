@@ -1,4 +1,5 @@
 import argparse
+from collections import Counter
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -20,8 +21,10 @@ from wrangle_data_funcs import (
     get_fixture_dict,
     get_fixture_diff_index,
     get_fixture_venues,
+    get_form_without_absences,
     get_fpl_points_by_team,
     get_gw_df,
+    get_live_fixture_rounds,
     get_rolling_df,
     get_teamcodes,
     get_transfer_features,
@@ -49,18 +52,26 @@ def get_training_df(training_years, n_gws, avg_type, alpha=0.3, rolling_gws=4):
     training_df_f = pd.concat(training_dfs, ignore_index=True)
     return training_df_f
 
-def build_prediction_snapshot(year, anchor_gw, avg_type, alpha=0.3, rolling_gws=4):
+def build_prediction_snapshot(year, anchor_gw, avg_type, alpha=0.3, rolling_gws=4, skip_absences=False):
     """Player/team 'current form' snapshot, anchored to real played data as of
     anchor_gw-1. Expensive (fetches/derives EWMA or rolling features) -- build once
     and reuse across every target week in a forecast horizon via attach_target_week,
     since it doesn't depend on which future week is being forecast (no real data
-    exists yet for future weeks to re-derive form from)."""
+    exists yet for future weeks to re-derive form from).
+
+    skip_absences (EWMA only) leaves long absences out of each player's own form. His club
+    and all team figures still use every match."""
     if avg_type=='ewma':
         full_df = get_ewma_df(year, anchor_gw-1, alpha).drop(['ewma_team_goals_nw_opponent', 'ewma_team_points_nw_opponent'], axis=1)
     elif avg_type=='rolling':
         full_df = get_rolling_df(year, anchor_gw-1, rolling_gws).drop(['ewma_team_goals_nw_opponent', 'ewma_team_points_nw_opponent'], axis=1)
 
-    return take_snapshot(full_df, anchor_gw)
+    prediction_snapshot, opp_team_df = take_snapshot(full_df, anchor_gw)
+    if skip_absences:
+        form_df = get_form_without_absences(get_gw_df(anchor_gw-1, year), alpha)
+        for col in form_df:
+            prediction_snapshot[col] = prediction_snapshot['full_name'].map(form_df[col])
+    return prediction_snapshot, opp_team_df
 
 def take_snapshot(full_df, anchor_gw):
     """Each player's and each team's latest row before anchor_gw."""
@@ -132,9 +143,30 @@ def predict_two_speed(prediction_df, team_strengths, fitted):
     prediction_df = predict_scores(prediction_df.copy(), *fitted)
     prediction_df['predicted_points_adj'] = prediction_df['predicted_points']
     prediction_df['predicted_points'] = neutral_df['predicted_points']
-    ratio = prediction_df['predicted_points_adj'] / prediction_df['predicted_points']
-    prediction_df['fixture_diff_index'] = ratio.where(prediction_df['predicted_points'] >= 0.1, 1.0)
+    prediction_df['fixture_diff_index'] = get_fixture_ratio(prediction_df)
     return prediction_df
+
+def get_fixture_ratio(pred_df):
+    ratio = pred_df['predicted_points_adj'] / pred_df['predicted_points']
+    return ratio.where(pred_df['predicted_points'] >= 0.1, 1.0)
+
+def add_up_matches(match_df):
+    """One row per player from one row per player and match. The forecasts are totals over a double
+    gameweek; the other columns, such as the opponent, describe the first match."""
+    if not match_df['full_name'].duplicated().any():
+        return match_df
+    totals = match_df.groupby('full_name')[['predicted_points', 'predicted_points_adj']].sum()
+    pred_df = match_df.drop_duplicates('full_name').copy()
+    for col in totals:
+        pred_df[col] = pred_df['full_name'].map(totals[col])
+    pred_df['fixture_diff_index'] = get_fixture_ratio(pred_df)
+    return pred_df
+
+def add_up_contributions(contributions_df):
+    """One row per player, so that each feature and the intercept cover every match of the gameweek."""
+    if not contributions_df.index.duplicated().any():
+        return contributions_df
+    return contributions_df.groupby(['full_name', 'position', 'team'], sort=False).sum().reset_index(['position', 'team'])
 
 def build_retry_session(total_retries=3, backoff_factor=0.5):
     retry = Retry(
@@ -211,7 +243,7 @@ def attach_transfers(prediction_df, transfers_df):
     """Adds sell and buy by cleaned name. A player without a unique match gets 0 for both."""
     transfers_df = transfers_df.drop_duplicates('full_name', keep=False)
     prediction_df = prediction_df.merge(transfers_df, on='full_name', how='left')
-    unmatched = prediction_df[prediction_df['sell'].isna() & (prediction_df['minutes'] >= 30)]
+    unmatched = prediction_df[prediction_df['sell'].isna() & (prediction_df['minutes'] >= 30)].drop_duplicates('full_name')
     print(f"Transfers: {len(unmatched)} regular players (30+ recent minutes) not matched"
           + (f", so counted as 0: {', '.join(unmatched['full_name'])}" if len(unmatched) else "."))
     return prediction_df.fillna({'sell': 0, 'buy': 0})
@@ -253,6 +285,7 @@ def parse_args():
     parser.add_argument("--avg-type", choices=["rolling", "ewma"], help="Only with --form single (default ewma). Feature averaging strategy.")
     parser.add_argument("--model", choices=["elasticnet", "ridge", "lasso", "linear", "xgboost"], default="elasticnet", help="Model family.")
     parser.add_argument("--fixture-weight", type=float, help="Only with --form single (default 0.5). How much of the fixture adjustment to apply: 0 is none, 1 is the full 0.5-1.5 multiplier.")
+    parser.add_argument("--skip-absences", action="store_true", help="Only with --form single and ewma averaging. Leave long absences (3+ matches missed by a regular starter) out of players' form.")
     parser.add_argument("--transfers", choices=["on", "off"], default="on", help="Use this week's transfers in the classic game for the first gameweek of the forecast. Needs --pred-gw to be the next deadline.")
     parser.add_argument("--league-id", type=int, default=3875, help="Draft league ID for ownership pull.")
     parser.add_argument("--output-dir", default="outputs", help="Output folder under transfer/ unless absolute path is provided.")
@@ -264,6 +297,8 @@ def parse_args():
     for name, default in SINGLE_FORM_DEFAULTS.items():
         if name not in given:
             setattr(args, name, default)
+    if args.skip_absences and (args.form != "single" or args.avg_type != "ewma"):
+        parser.error("--skip-absences can only be used with --form single and --avg-type ewma")
     return args
 
 def get_features():
@@ -365,15 +400,16 @@ def main():
     if is_two_speed:
         fitted = fit_light_model(training_df, features, args.model)
         season_df = get_gw_df(args.pred_gw - 1, args.pred_year)
+        # Matches missed through suspension say nothing about whether a player will be picked afterwards.
         player_form, team_strengths = two_speed.take_snapshot(
-            two_speed.get_player_form(season_df),
+            two_speed.get_player_form(season_df[~two_speed.missed_through_ban(season_df)]),
             two_speed.get_team_strengths(season_df, get_teamcodes(args.pred_year)), args.pred_gw)
     else:
         model_dict, _, scaler_dict = create_model(training_df, features, model_func, test=False)
         fitted = features, model_dict, scaler_dict
     # The two-speed model also starts from this snapshot, so the output files keep all their columns.
     prediction_snapshot, opp_team_df = build_prediction_snapshot(
-        args.pred_year, args.pred_gw, args.avg_type, args.alpha, args.rolling_gws)
+        args.pred_year, args.pred_gw, args.avg_type, args.alpha, args.rolling_gws, args.skip_absences)
     points_scored_rolled_gw, points_conceded_rolled_gw = build_fpl_points_snapshot(
         args.pred_year, args.pred_gw, n_gws=10)
     ownership_df_to_merge, events = fetch_ownership_and_bootstrap(args.league_id, session)
@@ -392,30 +428,42 @@ def main():
 
     # --- per-week cheap work: only the fixture/opponent context varies ---
     simple_frames = {}
+    matches_by_gw = {}  # gameweek -> number of matches counted for each club
     contributions_path = None
     for target_gw in horizon_gws:
-        venues = get_fixture_venues(target_gw, args.pred_year)
-        fixture_dict = {team: opponent for team, (opponent, _) in venues.items()}
-        prediction_df = attach_target_week(prediction_snapshot, opp_team_df, target_gw, args.pred_year, fixture_dict)
-        if is_two_speed:
-            home_by_team = {team: home for team, (_, home) in venues.items()}
-            prediction_df = two_speed.attach_features(prediction_df, player_form, team_strengths, home_by_team)
-        prediction_df = prediction_df.dropna(subset=features)
-
-        fpl_points_by_team = attach_target_week_points_by_team(
-            points_scored_rolled_gw, points_conceded_rolled_gw, target_gw, args.pred_year, fixture_dict)
-        fixture_diff_index = get_fixture_diff_index(fpl_points_by_team)
+        # The single-speed model counts one match per club. The two-speed one has a row per player and
+        # match until add_up_matches().
+        rounds = (get_live_fixture_rounds(target_gw, args.pred_year) if is_two_speed
+                  else [get_fixture_venues(target_gw, args.pred_year)])
+        matches_by_gw[target_gw] = Counter(team for venues in rounds for team in venues)
+        match_dfs, points_by_team_dfs = [], []
+        for venues in rounds:
+            fixture_dict = {team: opponent for team, (opponent, _) in venues.items()}
+            match_df = attach_target_week(prediction_snapshot, opp_team_df, target_gw, args.pred_year, fixture_dict)
+            if is_two_speed:
+                home_by_team = {team: home for team, (_, home) in venues.items()}
+                match_df = two_speed.attach_features(match_df, player_form, team_strengths, home_by_team)
+            match_dfs.append(match_df)
+            points_by_team_df = attach_target_week_points_by_team(
+                points_scored_rolled_gw, points_conceded_rolled_gw, target_gw, args.pred_year, fixture_dict)
+            # Clubs without a match in the first round have a blank row, so do not repeat it.
+            points_by_team_dfs.append(points_by_team_df[points_by_team_df.index.get_level_values('team').notna()]
+                                      if points_by_team_dfs else points_by_team_df)
+        prediction_df = pd.concat(match_dfs, ignore_index=True).dropna(subset=features)
+        fixture_diff_index = get_fixture_diff_index(pd.concat(points_by_team_dfs))
 
         def forecast(df, fitted):
             if is_two_speed:
-                return merge_ownership(predict_two_speed(df, team_strengths, fitted), ownership_df_to_merge)
+                return merge_ownership(add_up_matches(predict_two_speed(df, team_strengths, fitted)), ownership_df_to_merge)
             df = merge_ownership(predict_scores(df.copy(), *fitted), ownership_df_to_merge)
             return integrate_fixture_diff_index(df, fixture_diff_index, args.fixture_weight)
 
+        first_week_input = prediction_df
         pred_df = forecast(prediction_df, fitted)
         if live_transfers is not None and target_gw == args.pred_gw:
             without = pred_df.set_index('full_name')
-            pred_df = forecast(attach_transfers(prediction_df, transfers_df), first_fitted)
+            first_week_input = attach_transfers(prediction_df, transfers_df)
+            pred_df = forecast(first_week_input, first_fitted)
             for col in ('predicted_points', 'predicted_points_adj'):
                 pred_df[f'{col}_no_transfers'] = pred_df['full_name'].map(without[col])
             first_week_df = pred_df
@@ -431,8 +479,11 @@ def main():
         # horizon is built from.
         if target_gw == args.pred_gw:
             try:
-                contributions_df = compute_feature_contributions(
-                    pred_df, *first_fitted, total_col='predicted_points_adj' if is_two_speed else 'predicted_points')
+                if is_two_speed:
+                    contributions_df = add_up_contributions(compute_feature_contributions(
+                        first_week_input, *first_fitted, total_col='predicted_points_adj'))
+                else:
+                    contributions_df = compute_feature_contributions(pred_df, *first_fitted)
                 contributions_path = contributions_output_dir / f"feature_contributions_gw{target_gw}.csv"
                 contributions_df.to_csv(contributions_path)
             except TypeError as e:
@@ -441,6 +492,9 @@ def main():
         simple_frames[target_gw] = pred_df_simple
 
     horizon_df = build_horizon_summary(simple_frames, horizon_gws)
+    if is_two_speed:
+        horizon_df = horizon_df.assign(**{f'gw{gw}_matches': horizon_df['team'].map(lambda team: matches_by_gw[gw][team])
+                                          for gw in horizon_gws})
     if live_transfers is not None:
         extra_cols = ['predicted_points_no_transfers', 'predicted_points_adj_no_transfers', *TRANSFER_FEATURES]
         horizon_df = horizon_df.join(first_week_df.set_index('full_name')[extra_cols].add_prefix(f'gw{args.pred_gw}_'), on='full_name')

@@ -1,4 +1,5 @@
 outputs/forecast/
+outputs/forecast_skip_absences/
 outputs/draft_save*.json
 outputs/sync_response.json
 outputs/mock/

@@ -44,7 +44,7 @@ table.players { width: 100%; }
 .players .num { text-align: right; font-variant-numeric: tabular-nums; }
 .players .action { text-align: right; white-space: nowrap; }
 .players .full-name { color: var(--quiet); font-size: .85rem; margin: 0 .5rem; }
-.players .flag { display: block; } .players .taken { opacity: .6; }
+.players .flag, .return-note { display: block; } .return-note { font-size: .85rem; opacity: .75; } .players .taken { opacity: .6; }
 .players .help { text-decoration: underline dotted; cursor: help; }
 .overrides .form-group { margin: 0; } .overrides label { position: absolute; }
 .btn-pick { border: 1px solid var(--mine); color: var(--mine); } .btn-pick:hover { background: var(--mine); color: #fff; }
@@ -81,6 +81,7 @@ table.players { width: 100%; }
 .swap { display: flex; flex-wrap: wrap; gap: .25rem .5rem; align-items: baseline; font-size: 1.05rem; }
 .plan { padding-left: 1.2rem; } .plan li { padding: .4rem 0; border-top: 1px solid var(--line); }
 .plan li::marker { font-weight: 700; } .plan li > div { display: inline-block; vertical-align: middle; margin: 0 1.5rem 0 0; } .plan li > div:first-child { width: min(30rem, 100%); }
+.plan.moves li > div { vertical-align: top; } .plan.moves li > div:first-child { width: min(46rem, 100%); } .summary { width: auto; } .summary th, .summary td { min-width: 4rem; }
 .modal h4 { margin-top: 1.25rem; font-size: 1.1rem; }
 .fixtures { display: inline-flex; flex-wrap: wrap; gap: .25rem; margin-top: .25rem; }
 .fixture { font-size: .75rem; padding: .1rem .35rem; border-radius: 4px; background: #e8ebee; white-space: nowrap; }

@@ -290,3 +290,13 @@ def test_goalkeeper_check_applies_only_to_my_early_picks(game):
     # Refused exactly until the XI is complete, or once there are two goalkeepers anyway.
     assert all(ok for xi, ok in allowed if xi) and not any(ok for xi, ok in allowed if not xi)
     assert (False, False) in allowed and (True, True) in allowed
+
+
+def test_return_note_is_shown_next_to_the_player(capsys):
+    note = "missed 8, 4 back (3 starts), £7.5m: 46.6 -> 92.4"
+    returned = make_player(1, "FWD", status="d", news="Knock") | {"return_note": note}
+    assert note in draft.describe(returned) and "Knock" in draft.describe(returned)
+    without = make_player(2, "FWD")  # as for a player entered with `add`
+    draft.print_players([returned, without, without | {"return_note": ""}])
+    lines = capsys.readouterr().out.splitlines()
+    assert note in lines[0] and lines[1] == lines[2] and "(" not in lines[1]

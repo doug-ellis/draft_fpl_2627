@@ -80,8 +80,9 @@ def page_ui():
             class_="prepare-columns"),
         ui.div(
             ui.h3("Injuries and adjustments"),
-            ui.p("Flagged players are ranked as if they miss nothing until you fill this in. Give the games they will "
-                 "miss out of 19, or your own points total, which replaces the forecast."),
+            ui.p("Flagged players are ranked as if they miss nothing until you fill this in, except that a player with no "
+                 "starts since a long absence loses 1 or 3 games. Give the games they will miss out of 19, which replaces "
+                 "that, or your own points total, which replaces the forecast."),
             ui.output_ui("override_rows"),
             ui.div(ui.input_text("find", "Adjust another player", placeholder="Name"), ui.output_ui("found"), class_="find"),
             ui.div(ui.input_action_button("save", "Save and refresh the board", class_="btn-primary"), class_="buttons"),
