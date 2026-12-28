@@ -1,4 +1,5 @@
 import json
+import re
 import sys
 from pathlib import Path
 
@@ -48,11 +49,46 @@ def test_page_survives_missing_data(history):
     full = league.build_league(make_raw(), good, history)
     assert full.last_gw == 1 and full.pickups == [] and full.drafted[0]["points"] == 6
     no_moves = league.build_league(make_raw(trades=None), good, history)
-    assert no_moves.pickups is None and no_moves.drafted
+    assert no_moves.pickups is None and no_moves.drafted is None and no_moves.results
     for raw, source in ((make_raw(classic=None), good), (make_raw(), GameweekPoints(fail))):
         part = league.build_league(raw, source, history)
         assert part.results and part.pickups is None and part.drafted is None
     assert league.build_league(make_raw(finished=False), good, history).last_gw is None
+
+
+@pytest.mark.parametrize("points", [[(0, 0.0)], [(3, 3.0), (0, 1.5)], [(31, 34.7), (12, 9.33)], [(90, 71.2), (40, 41.0)]])
+def test_luck_chart_fits_its_axis(points):
+    rows = [{"owner": f"T{i}", "actual": a, "deserved": d, "luck": a - d, "place": i + 1, "deserved_place": i + 1} for i, (a, d) in enumerate(points)]
+    html = str(league.luck_chart(rows))
+    places = [float(p) for p in re.findall(r"left: ?([-\d.]+)%", html)]
+    assert places and all(0 <= p <= 100 for p in places)
+    assert html.count('class="dot actual"') == len(rows) + 1  # one each, and the legend's
+
+
+@pytest.mark.parametrize("place, deserved_place, shown", [(3, 1, "up\">▲2<"), (1, 4, "down\">▼3<"), (2, 2, "\">–<")])
+def test_place_change(place, deserved_place, shown):
+    assert shown in str(league.place_change({"place": place, "deserved_place": deserved_place}))
+
+
+@pytest.mark.parametrize("points, longest, width", [(5, 10, "50.0%"), (10, 10, "100.0%"), (-1, 10, "0.0%"), (0, 0, "0.0%")])
+def test_move_bar(points, longest, width):
+    assert f"width: {width}" in str(league.move_bar("Saka", "Doug · GW1", points, longest, 1))
+
+
+def test_week_chart():
+    def row(owner, points, rival, rival_points, league_points):
+        return {"owner": owner, "points": points, "rival": rival, "rival_points": rival_points, "league_points": league_points}
+    html = str(league.week_chart([row("A", 20, "B", 40, 0), row("B", 40, "A", 20, 3), row("C", 30, "D", 30, 1)]))
+    assert re.findall(r'tip-row (won|lost|drew)"', html) == ["won", "drew", "lost"]
+    assert re.findall(r"height: ([\d.]+)%", html) == ["100.0", "75.0", "50.0"]
+    assert "Beat A (20)" in html and "Drew with D (30)" in html and "Lost to B (40)" in html
+
+
+def test_split_bar():
+    html = str(league.split_bar("Saka", "Saka", "", {"points": 30, "kept": 10, "after": 20}, 40))
+    assert 'class="kept" style="width: 25.0%"' in html and 'class="after" style="width: 50.0%"' in html
+    assert "%" not in str(league.split_bar("Saka", "Saka", "", {"points": -1, "kept": -1, "after": 0}, 0))
+    assert league.change_note([(5, "dropped"), (9, "back")]) == "Dropped GW5, back GW9" and league.change_note([]) == ""
 
 
 def test_saved_moves_survive_fpl_clearing_its_copy(history):
