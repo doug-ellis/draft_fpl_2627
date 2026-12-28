@@ -1,0 +1,21 @@
+# Checks that FPL accepts requests from GitHub. Run it once by hand before relying on update.yml.
+name: Check FPL access
+
+on: workflow_dispatch
+
+permissions: {}
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - run: |
+          for url in https://draft.premierleague.com/api/league/3875/details \
+                     https://draft.premierleague.com/api/league/3875/element-status \
+                     https://fantasy.premierleague.com/api/bootstrap-static/ \
+                     https://fantasy.premierleague.com/api/element-summary/1/; do
+            code=$(curl -s -o /dev/null -w "%{http_code}" -A "python-requests/2.34.2" "$url")
+            echo "$code $url"
+            [ "$code" = 200 ] || failed=1
+          done
+          exit ${failed:-0}

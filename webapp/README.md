@@ -1,12 +1,38 @@
 # Web app
 
-A local web page for the mid-season draft and the weekly transfers. From the repository root:
+A web app for the league, the mid-season draft and the weekly transfers. It runs on your PC and on Fly.io. Anyone can see the
+**League** page. The other pages need the password.
+
+On the PC, set the password once, at least 12 characters, then open a new terminal. Never put it in a file here: the repo is public.
+
+```powershell
+setx FPL_APP_PASSWORD "..."
+python -m pip install python-multipart
+```
+
+Then, from the repository root:
 
 ```powershell
 python webapp/run.py
 ```
 
-It opens http://127.0.0.1:8765, which only this computer can reach. Press Ctrl+C in the terminal to stop it.
+It opens http://127.0.0.1:8765, which only this computer can reach. Press Ctrl+C in the terminal to stop it. A login lasts 60 days on
+each device. Changing the password logs every device out.
+
+## League page
+
+Awards, the luck table, transfers and the draft report, for finished gameweeks. It uses only FPL's league data, and must never
+show a forecast, because rivals can read it. The calculations are in `league_stats.py`.
+
+`league_history/` keeps the league's transactions and trades in case FPL clears them at the redraft. Save the latest
+shortly before the redraft, and commit it:
+
+```powershell
+python webapp/league_history.py
+```
+
+FPL had already cleared the August draft's picks when this was made. `original_squads.json` was worked back from ownership,
+transactions and trades, so it has each team's 15 players but not the pick order.
 
 ## Draft pages
 
@@ -67,10 +93,23 @@ only saves the gameweek that is live, so keep to the times shown.
 
 Closing the browser does not stop a job, but closing the app may.
 
+## The hosted site
+
+Fly.io runs the app from the files sent by `fly deploy`, and it sleeps when nobody is using it. Prepare and Data are left out, because
+the host has no scraper. Picks saved on the hosted Live draft page can be lost at any time, so run the real draft on the PC.
+
+`.github/workflows/update.yml` runs `auto_update.py` on GitHub twice a day. Once a gameweek is final it saves the results to `main`,
+makes the next forecast and deploys. To run it from a phone: github.com, this repo, Actions, Update the site, Run workflow.
+If it fails, the site keeps its last good version.
+
+- It adds commits, so `git pull` before working on the PC.
+- If a page needs another data file, add it to `.dockerignore`, or it will be missing on the site.
+- To deploy from the PC: `fly deploy --ha=false`, from the repository root. Without that option Fly may make two machines.
+
 ## Adding a page
 
 1. Create `pages/<name>.py`, starting from the example below.
-2. Import it in `main.py` and add a line to `PAGES`:
+2. Import it in `main.py` and add a line to `PAGES`, whose pages need the password. `PUBLIC_PAGES` is for visitors:
 
    ```python
    Page("best_xi", "Transfers", "Best XI", best_xi),

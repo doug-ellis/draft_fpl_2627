@@ -1,0 +1,60 @@
+# Keeps the hosted site up to date without a PC. To run it by hand, also from a phone:
+# github.com > this repo > Actions > Update the site > Run workflow.
+name: Update the site
+
+on:
+  schedule:
+    - cron: "23 5,17 * * *"  # UTC. Not on the hour, when GitHub is busiest.
+  workflow_dispatch:
+
+concurrency:
+  group: update-site
+
+permissions:
+  contents: write
+
+jobs:
+  update:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    defaults:
+      run:
+        working-directory: app
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+          path: app
+      - name: Get the scraper
+        uses: actions/checkout@v4
+        with:
+          repository: vaastav/Fantasy-Premier-League
+          ref: 7ca01d3821a68ced454cd1f2195be40ed697629b
+          path: Fantasy-Premier-League  # next to the app, where it is on the PC
+          sparse-checkout: /*.py
+          sparse-checkout-cone-mode: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+          cache: pip
+          cache-dependency-path: app/requirements-host.txt
+      - run: pip install -r requirements-host.txt beautifulsoup4==4.15.0
+      - name: Scrape and forecast
+        id: update
+        run: python webapp/auto_update.py
+      - name: Save new results to the repo
+        if: steps.update.outputs.new_results == 'true'
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add transfer/outputs
+          git commit -m "Update results and forecast"
+          git pull --rebase
+          git push
+      - uses: superfly/flyctl-actions/setup-flyctl@master
+        if: steps.update.outputs.updated == 'true'
+      - name: Deploy
+        if: steps.update.outputs.updated == 'true'
+        run: flyctl deploy --remote-only --ha=false
+        env:
+          FLY_API_TOKEN: ${{ secrets.FLY_API_TOKEN }}
