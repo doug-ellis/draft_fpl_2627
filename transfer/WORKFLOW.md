@@ -39,6 +39,8 @@ Optional flags:
   `--fixture-weight` is how much of the fixture adjustment to apply. That adjustment is a
   multiplier from 0.5 to 1.5 based on the opponent's last 10 games, which is noisy, so half of
   it is used by default. `1` applies all of it and `0` none.
+  `--skip-absences` (off by default, `ewma` only) leaves long absences out of each player's form. Only the mid-season
+  draft board uses it.
 
 The `fixture_difficulty` files keep the full multiplier, whichever is used. The mid-season draft
 board always uses `--form single` with `--fixture-weight 1.0`.

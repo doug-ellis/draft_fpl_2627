@@ -38,17 +38,22 @@ def parse_args():
 
 # --- Display ---
 
-def describe(player):
+def notes(player):
     flag = "" if player["status"] == "a" else f"  ! {player['news'] or 'status ' + player['status']}"
-    return f"{player['name']} ({player['club']}, {player['position']}){flag}"
+    # Missing for players entered with `add`, and on a board made before this column existed.
+    returned = player.get("return_note")
+    return flag + (f"  ({returned})" if returned else "")
+
+
+def describe(player):
+    return f"{player['name']} ({player['club']}, {player['position']}){notes(player)}"
 
 
 def print_players(players, numbered=False):
     for i, p in enumerate(players, start=1):
         number = f"{i:>3}. " if numbered else "     "
-        flag = "" if p["status"] == "a" else f"  ! {p['news'] or 'status ' + p['status']}"
         print(f"{number}{p['name']:<22.22} {p['position']:<4} {p['club']:<15.15} "
-              f"{p['ros_points']:>6.1f} {p['vor']:>7.1f}{flag}")
+              f"{p['ros_points']:>6.1f} {p['vor']:>7.1f}{notes(p)}")
 
 
 def print_table_header():

@@ -21,6 +21,7 @@ from wrangle_data_funcs import (
     get_fixture_dict,
     get_fixture_diff_index,
     get_fixture_venues,
+    get_form_without_absences,
     get_fpl_points_by_team,
     get_gw_df,
     get_live_fixture_rounds,
@@ -51,18 +52,26 @@ def get_training_df(training_years, n_gws, avg_type, alpha=0.3, rolling_gws=4):
     training_df_f = pd.concat(training_dfs, ignore_index=True)
     return training_df_f
 
-def build_prediction_snapshot(year, anchor_gw, avg_type, alpha=0.3, rolling_gws=4):
+def build_prediction_snapshot(year, anchor_gw, avg_type, alpha=0.3, rolling_gws=4, skip_absences=False):
     """Player/team 'current form' snapshot, anchored to real played data as of
     anchor_gw-1. Expensive (fetches/derives EWMA or rolling features) -- build once
     and reuse across every target week in a forecast horizon via attach_target_week,
     since it doesn't depend on which future week is being forecast (no real data
-    exists yet for future weeks to re-derive form from)."""
+    exists yet for future weeks to re-derive form from).
+
+    skip_absences (EWMA only) leaves long absences out of each player's own form. His club
+    and all team figures still use every match."""
     if avg_type=='ewma':
         full_df = get_ewma_df(year, anchor_gw-1, alpha).drop(['ewma_team_goals_nw_opponent', 'ewma_team_points_nw_opponent'], axis=1)
     elif avg_type=='rolling':
         full_df = get_rolling_df(year, anchor_gw-1, rolling_gws).drop(['ewma_team_goals_nw_opponent', 'ewma_team_points_nw_opponent'], axis=1)
 
-    return take_snapshot(full_df, anchor_gw)
+    prediction_snapshot, opp_team_df = take_snapshot(full_df, anchor_gw)
+    if skip_absences:
+        form_df = get_form_without_absences(get_gw_df(anchor_gw-1, year), alpha)
+        for col in form_df:
+            prediction_snapshot[col] = prediction_snapshot['full_name'].map(form_df[col])
+    return prediction_snapshot, opp_team_df
 
 def take_snapshot(full_df, anchor_gw):
     """Each player's and each team's latest row before anchor_gw."""
@@ -276,6 +285,7 @@ def parse_args():
     parser.add_argument("--avg-type", choices=["rolling", "ewma"], help="Only with --form single (default ewma). Feature averaging strategy.")
     parser.add_argument("--model", choices=["elasticnet", "ridge", "lasso", "linear", "xgboost"], default="elasticnet", help="Model family.")
     parser.add_argument("--fixture-weight", type=float, help="Only with --form single (default 0.5). How much of the fixture adjustment to apply: 0 is none, 1 is the full 0.5-1.5 multiplier.")
+    parser.add_argument("--skip-absences", action="store_true", help="Only with --form single and ewma averaging. Leave long absences (3+ matches missed by a regular starter) out of players' form.")
     parser.add_argument("--transfers", choices=["on", "off"], default="on", help="Use this week's transfers in the classic game for the first gameweek of the forecast. Needs --pred-gw to be the next deadline.")
     parser.add_argument("--league-id", type=int, default=3875, help="Draft league ID for ownership pull.")
     parser.add_argument("--output-dir", default="outputs", help="Output folder under transfer/ unless absolute path is provided.")
@@ -287,6 +297,8 @@ def parse_args():
     for name, default in SINGLE_FORM_DEFAULTS.items():
         if name not in given:
             setattr(args, name, default)
+    if args.skip_absences and (args.form != "single" or args.avg_type != "ewma"):
+        parser.error("--skip-absences can only be used with --form single and --avg-type ewma")
     return args
 
 def get_features():
@@ -397,7 +409,7 @@ def main():
         fitted = features, model_dict, scaler_dict
     # The two-speed model also starts from this snapshot, so the output files keep all their columns.
     prediction_snapshot, opp_team_df = build_prediction_snapshot(
-        args.pred_year, args.pred_gw, args.avg_type, args.alpha, args.rolling_gws)
+        args.pred_year, args.pred_gw, args.avg_type, args.alpha, args.rolling_gws, args.skip_absences)
     points_scored_rolled_gw, points_conceded_rolled_gw = build_fpl_points_snapshot(
         args.pred_year, args.pred_gw, n_gws=10)
     ownership_df_to_merge, events = fetch_ownership_and_bootstrap(args.league_id, session)

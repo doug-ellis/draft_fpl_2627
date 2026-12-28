@@ -44,7 +44,7 @@ table.players { width: 100%; }
 .players .num { text-align: right; font-variant-numeric: tabular-nums; }
 .players .action { text-align: right; white-space: nowrap; }
 .players .full-name { color: var(--quiet); font-size: .85rem; margin: 0 .5rem; }
-.players .flag { display: block; } .players .taken { opacity: .6; }
+.players .flag, .return-note { display: block; } .return-note { font-size: .85rem; opacity: .75; } .players .taken { opacity: .6; }
 .players .help { text-decoration: underline dotted; cursor: help; }
 .overrides .form-group { margin: 0; } .overrides label { position: absolute; }
 .btn-pick { border: 1px solid var(--mine); color: var(--mine); } .btn-pick:hover { background: var(--mine); color: #fff; }

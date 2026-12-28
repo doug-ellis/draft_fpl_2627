@@ -42,7 +42,7 @@ that counts too if you run it inside the window. Times can move if matches do.
    It prints the anchor it used: 20 if GW19 is complete, otherwise 19. Read the name matching, fixture
    warnings and flagged players.
 3. **Adjust players** in `midseason_draft/overrides.csv`. Injured players are ranked as if they miss nothing until
-   you do this. Player IDs are in `outputs/draft_board.csv`.
+   you do this, apart from the automatic penalty for a [long absence](#players-back-from-a-long-absence). Player IDs are in `outputs/draft_board.csv`.
 
    ```
    player_id,name,games_missed,ros_points,note
@@ -50,7 +50,8 @@ that counts too if you run it inside the window. Times can move if matches do.
    456,Jones,,40,my own estimate
    ```
 
-   `ros_points` replaces the forecast. Otherwise `games_missed` (0-19) scales it down.
+   `ros_points` replaces the forecast. Otherwise `games_missed` (0-19) scales it down. Enter only the games the player
+   will miss from GW20 on. Any row here replaces the automatic penalty, so `games_missed` of 0 removes it.
 4. **Refresh news, overrides and pick order** (a few seconds; repeat whenever you like):
 
    ```powershell
@@ -70,6 +71,24 @@ that counts too if you run it inside the window. Times can move if matches do.
 
 `prepare.py` falls back to anchor 19 by itself, which needs GW1-18 only. If a scrape finishes later, just rerun
 step 2. To force the choice, add `--anchor-gw 19`, and use the same option with `--reuse-forecast`.
+
+## Players back from a long absence
+
+Matches missed through injury count as 0 points in a player's form, which drags down his forecast long after he is back.
+`prepare.py` corrects for this. A long absence is 3 or more matches in a row with 0 minutes, by a player who averaged 60+
+minutes over his last 5 matches before it. It uses this season's data only.
+
+1. **Credit.** The forecast is made a second time with long absences left out. The player gets back part of the difference,
+   by price: none at £4.5m or less, half at £5.5m, all at £6.5m or more. This never lowers a player.
+2. **Penalty.** With no starts since his latest long absence began, he loses 3 games out of 19 if he has not played at
+   all, or 1 if he has only been a substitute. This applies at every price.
+3. **Overrides win.** A row in `overrides.csv` replaces the penalty but keeps the credit: `games_missed` scales the
+   credited points.
+
+The `return_note` column of the board shows what was done, for example
+`missed 9, still out, £9.4m: 46.4 -> 108.2, less 3 games = 91.1`. The draft screens show it too. `prepare.py` also lists
+everyone adjusted, and players without full credit who would be in the top 100 with the absence left out. Decide on those
+yourself in `overrides.csv`. `short record` means fewer than 8 matches before the absence, so the points are less certain.
 
 ## During the draft
 

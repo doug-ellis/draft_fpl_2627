@@ -51,12 +51,17 @@ def test_fixture_weight(kwargs, multipliers):
 def test_draft_board_keeps_its_own_model(monkeypatch, tmp_path):
     commands = []
     monkeypatch.setattr(subprocess, "run", lambda args, **kwargs: commands.append(args))
-    monkeypatch.setattr(prepare, "FORECAST_INFO", tmp_path / "forecast_info.json")
+    monkeypatch.setattr(prepare, "FORECAST_INFO", tmp_path / "info1.json")
+    monkeypatch.setattr(prepare, "SKIP_ABSENCES_INFO", tmp_path / "info2.json")
     prepare.run_forecast(20)
-    args = commands[0]
-    assert args[args.index("--form") + 1] == "single"
-    assert args[args.index("--fixture-weight") + 1] == "1.0"
-    assert args[args.index("--transfers") + 1] == "off"
+    plain, skipping = commands
+    for args in commands:
+        assert args[args.index("--form") + 1] == "single"
+        assert args[args.index("--fixture-weight") + 1] == "1.0"
+        assert args[args.index("--transfers") + 1] == "off"
+        assert Path(args[args.index("--output-dir") + 1]).is_absolute()
+    assert "--skip-absences" not in plain and "--skip-absences" in skipping
+    assert plain[plain.index("--output-dir") + 1] != skipping[skipping.index("--output-dir") + 1]
 
 
 # --- Transfer features ---
@@ -324,6 +329,70 @@ def test_bans_change_only_the_player_form_of_the_two_speed_forecast(run, monkeyp
 
     monkeypatch.setattr(two_speed, "missed_through_ban", lambda df: pytest.fail("single does not look at bans"))
     pd.testing.assert_frame_equal(single, run("single again", "--form", "single", "--transfers", "off"))
+
+
+# --- Long absences ---
+
+def absent_gws(minutes_by_gw, n_gws=16):
+    season_df = with_matches(two_speed_data(make_season(25, n_gws))[0], BANNED,
+                             {gw: {"minutes": minutes} for gw, minutes in minutes_by_gw.items()})
+    season_df = season_df.sample(frac=1, random_state=1)
+    missed = wrangle.missed_long_absence(season_df)
+    assert missed.index.equals(season_df.index) and missed.dtype == bool
+    assert not missed[season_df["full_name"] != BANNED].any()
+    return sorted(season_df.loc[missed, "gw"])
+
+
+@pytest.mark.parametrize("minutes, expected", [
+    ({8: 0, 9: 0, 10: 0}, [8, 9, 10]),
+    ({8: 0, 9: 0}, []),
+    ({14: 0, 15: 0, 16: 0}, [14, 15, 16]),  # still out
+    ({**{gw: 59 for gw in range(1, 8)}, 8: 0, 9: 0, 10: 0}, []),  # a substitute
+    ({1: 0, 2: 0, 3: 0, 4: 0}, []),  # no form before it
+    ({3: 0, 4: 0, 5: 0}, []),  # only 2 matches before it
+    ({4: 0, 5: 0, 6: 0}, [4, 5, 6]),
+    ({5: 0, 6: 0, 7: 0, 13: 0, 14: 0, 15: 0}, [5, 6, 7, 13, 14, 15]),
+])
+def test_long_absences(minutes, expected):
+    assert absent_gws(minutes) == expected
+
+
+def test_skip_absences_changes_only_the_form_of_players_with_one(run, monkeypatch):
+    """GW10-13 are missed. The form should be as after GW9, with the team columns still from GW13."""
+    def season(year, n_gws):
+        df = make_season(year, n_gws)
+        if year != 27:
+            return df
+        df = with_matches(df.assign(full_name=df["name"].map(wrangle.clean_name)), BANNED, {gw: OUT for gw in range(10, 14)})
+        return df.drop(columns="full_name")
+    monkeypatch.setattr(wrangle, "import_data_from_vastaav", season)
+
+    plain, opponents_plain = predict.build_prediction_snapshot(27, 14, "ewma", 0.1)
+    skipping, opponents_skipping = predict.build_prediction_snapshot(27, 14, "ewma", 0.1, skip_absences=True)
+    before, _ = predict.build_prediction_snapshot(27, 10, "ewma", 0.1)
+    pd.testing.assert_frame_equal(opponents_plain, opponents_skipping)
+    is_absent = plain["full_name"] == BANNED
+    pd.testing.assert_frame_equal(plain[~is_absent], skipping[~is_absent])
+    form = [{"total_points": "ewma_total_points"}.get(col, col) for col in wrangle.PLAYER_VALUE_COLS]
+    pd.testing.assert_frame_equal(plain.drop(columns=form), skipping.drop(columns=form))
+    now, then = (df.set_index("full_name").loc[BANNED, form].astype(float) for df in (skipping, before))
+    pd.testing.assert_series_equal(now, then)
+    assert now["minutes"] == 90 and plain.set_index("full_name").loc[BANNED, "minutes"] < 90
+
+    options = ["--form", "single", "--alpha", "0.1", "--transfers", "off"]
+    skipped = run("skip", *options, "--skip-absences")
+    monkeypatch.setattr(wrangle, "missed_long_absence", lambda df: pytest.fail("only used with --skip-absences"))
+    normal = run("normal", *options)
+    pd.testing.assert_frame_equal(skipped.drop(index=BANNED), normal.drop(index=BANNED))
+    assert skipped.loc[BANNED, "gw14_predicted_points"] != normal.loc[BANNED, "gw14_predicted_points"]
+
+
+@pytest.mark.parametrize("options", [[], ["--form", "single", "--avg-type", "rolling"]])
+def test_skip_absences_needs_single_and_ewma(monkeypatch, capsys, options):
+    monkeypatch.setattr(sys, "argv", ["predict", "--pred-gw", "14", "--skip-absences", *options])
+    with pytest.raises(SystemExit):
+        predict.parse_args()
+    assert "--skip-absences can only be used with" in capsys.readouterr().err
 
 
 def test_team_strength():
