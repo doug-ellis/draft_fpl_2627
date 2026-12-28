@@ -32,6 +32,10 @@ def page_ui():
                class_="panel league-section"),
         ui.div(ui.h3("Draft report"),
                ui.navset_underline(ui.nav_panel("First draft", ui.output_ui("first_draft")),
+                                   ui.nav_panel("Full draft report",
+                                                ui.div(ui.input_select("drafter", "Team", sorted(get_owner_dict().values()),
+                                                                       width="12rem"), class_="tab-note"),
+                                                ui.output_ui("full_draft")),
                                    ui.nav_panel("Redraft", ui.p("Coming soon: the first report arrives after GW22.",
                                                                 class_="muted tab-note"))),
                class_="panel league-section"),
@@ -65,12 +69,12 @@ def build_league(raw, points_source=gameweek_points, history_dir=league_history.
         return league
     draft_gws = sorted(d["event"] for d in raw["details"]["league"]["drafts"])
     if raw["transactions"] is not None and raw.get("trades") is not None:
-        league.pickups, league.drops = stats.transfer_verdicts(
-            league_history.merged("transactions", raw["transactions"], history_dir), points, owner_names, draft_gws,
-            last_gw, league_history.merged("trades", raw["trades"], history_dir))
-    first_draft_ends = min([last_gw, *(gw - 1 for gw in draft_gws if gw > 1)])
-    league.drafted = stats.squad_report(league_history.read_original_squads(history_dir), points, owner_names,
-                                        first_draft_ends)
+        history = stats.squad_moves(league_history.merged("transactions", raw["transactions"], history_dir),
+                                    league_history.merged("trades", raw["trades"], history_dir), owner_names)
+        league.pickups, league.drops = stats.transfer_verdicts(history, points, draft_gws, last_gw)
+        first_draft_ends = min([last_gw, *(gw - 1 for gw in draft_gws if gw > 1)])
+        league.drafted = stats.squad_report(league_history.read_original_squads(history_dir), points, owner_names,
+                                            first_draft_ends, history)
     return league
 
 
@@ -83,15 +87,6 @@ def award_card(name, rows):
                "biggest_thrashing": lambda r: f"beat {r['rival']} {r['points']}–{r['rival_points']}"}
     return ui.div(ui.div(AWARDS[name], class_="muted"),
                   *[ui.div(ui.strong(r["owner"]), ui.span(details[name](r)), class_="fact") for r in rows], class_="award")
-
-
-def table(head, rows):
-    """head: (title, is a number). rows: cells in the same order."""
-    kinds = ["num" if is_number else None for _, is_number in head]
-    return ui.tags.table(
-        ui.tags.thead(ui.tags.tr(*[ui.tags.th(title, class_=kind) for (title, _), kind in zip(head, kinds)])),
-        ui.tags.tbody(*[ui.tags.tr(*[ui.tags.td(cell, class_=kind) for cell, kind in zip(row, kinds)]) for row in rows]),
-        class_="players")
 
 
 def place_change(row):
@@ -122,14 +117,14 @@ def luck_chart(rows):
             ui.div(ui.span(class_="stick", style=f"left: {place(left)}; right: calc(100% - {place(right)})"),
                    ui.span(class_="dot deserved", style=f"left: {place(r['deserved'])}"),
                    ui.span(class_="dot actual", style=f"left: {place(r['actual'])}"), class_="lane"),
-            ui.div(ui.strong(r["owner"]), ui.div(points), ui.div(places), class_="luck-tip"),
-            class_="luck-row", tabindex="0", role="img", aria_label=f"{r['owner']}. {points}. {places}")
+            ui.div(ui.strong(r["owner"]), ui.div(points), ui.div(places), class_="tip"),
+            class_="luck-row tip-row", tabindex="0", role="img", aria_label=f"{r['owner']}. {points}. {places}")
     ticks = [ui.span(tick, style=f"left: {place(tick)}") for tick in range(low, high + 1, step)]
     grid = [ui.span(class_="grid-line", style=f"left: {place(tick)}") for tick in range(low, high + 1, step)]
     return ui.div(
         ui.div(ui.span(ui.span(class_="dot actual"), "Actual"), ui.span(ui.span(class_="dot deserved"), "Deserved"),
                class_="luck-legend"),
-        ui.div(ui.div(*grid, class_="luck-grid"), *[lane(r) for r in rows], class_="luck-rows"),
+        ui.div(ui.div(*grid, class_="luck-grid"), *[lane(r) for r in rows], class_="luck-rows tip-rows"),
         ui.div(ui.span(), ui.div(*ticks, class_="luck-ticks"), class_="luck-row"),
         ui.div("League points", class_="luck-axis-title"), class_="luck-chart")
 
@@ -144,6 +139,27 @@ def move_bar(name, detail, points, longest, digits):
     return ui.div(ui.div(ui.div(name), ui.div(detail, class_="muted")),
                   ui.div(ui.div(class_="move-fill", style=f"width: {width:.1f}%")),
                   ui.strong(f"{points:.{digits}f}", class_="move-points"), class_="move")
+
+
+SPLIT_LEGEND = ui.div(ui.span(ui.span(class_="dot kept"), "While on the team"),
+                      ui.span(ui.span(class_="dot after"), "After leaving"), class_="split-legend")
+
+
+def change_note(changes):
+    """For example "Dropped GW5, back GW9". Empty if the team never let him go."""
+    text = ", ".join(f"{kind} GW{gw}" for gw, kind in changes)
+    return text[:1].upper() + text[1:]
+
+
+def split_bar(title, name, detail, row, longest):
+    """A bar in two colours: points while the team had the player, then points after he left."""
+    parts = [ui.div(class_=kind, style=f"width: {row[kind] / longest * 100:.1f}%") for kind in ("kept", "after")
+             if row[kind] > 0 and longest > 0]
+    split = f"{row['kept']} while on the team, {row['after']} after leaving"
+    return ui.div(ui.div(ui.div(name), ui.div(detail, class_="muted")), ui.div(*parts, class_="split"),
+                  ui.strong(row["points"], class_="move-points"),
+                  ui.div(ui.strong(title), ui.div(split), class_="tip"),
+                  class_="move tip-row", tabindex="0", role="img", aria_label=f"{title}: {row['points']} points. {split}")
 
 
 @module.server
@@ -232,16 +248,39 @@ def page_server(input, output, session):
     def moves_early():
         return moves(stats.top_early, "early_to_gw", "early_points", 0)
 
+    def drafted():
+        """(the squad reports, None), or (None, a note) when there is nothing to show."""
+        if note := coming_soon():
+            return None, note
+        if league().drafted is None:
+            return None, ui.p(NO_PLAYER_DATA, class_="muted tab-note")
+        return league().drafted, None
+
     @render.ui
     def first_draft():
-        if note := coming_soon():
+        squads, note = drafted()
+        if note:
             return note
-        if league().drafted is None:
-            return ui.p(NO_PLAYER_DATA, class_="muted tab-note")
-        rows = [(r["owner"], r["points"], ui.span(player(r["best"]), f" {r['best_points']}"),
-                 ui.span(player(r["worst"]), f" {r['worst_points']}")) for r in league().drafted]
-        return ui.div(
-            ui.p(f"What the 15 players each team drafted in August scored in GW1–{league().drafted[0]['to_gw']}, "
-                 "whether or not the team kept them.", class_="muted tab-note"),
-            ui.div(table([("Team", False), ("Points", True), ("Best pick", False), ("Worst pick", False)], rows),
-                   class_="picks"))
+
+        def picks(squad):
+            best, worst = squad["players"][0], squad["players"][-1]
+            return [ui.div(title, " ", league().players.get(p["player"], ("Unknown player",))[0], f" {p['points']}")
+                    for title, p in (("Best:", best), ("Worst:", worst))]
+        longest = max(s["points"] for s in squads)
+        return ui.div(ui.p(f"Points from each team's 15 August picks, {weeks(1, squads[0]['to_gw'])}.", class_="muted tab-note"),
+                      SPLIT_LEGEND,
+                      ui.div(*[split_bar(s["owner"], ui.strong(s["owner"]), picks(s), s, longest) for s in squads],
+                             class_="tip-rows"), class_="split-chart")
+
+    @render.ui
+    def full_draft():
+        squads, note = drafted()
+        if note:
+            return note
+        squad = req(next((s for s in squads if s["owner"] == input.drafter()), None))
+        longest = max(p["points"] for s in squads for p in s["players"])  # the same scale for every team
+        return ui.div(SPLIT_LEGEND,
+                      ui.div(*[split_bar(league().players.get(p["player"], ("Unknown player",))[0], player(p["player"]),
+                                         change_note(p["changes"]), p, longest) for p in squad["players"]], class_="tip-rows"),
+                      ui.p(f"Total: {squad['points']} points, {squad['kept']} of them for {squad['owner']}.", class_="tab-note"),
+                      class_="split-chart")

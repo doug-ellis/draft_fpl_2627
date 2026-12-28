@@ -69,7 +69,7 @@ def test_transfers_follow_ownership():
                 "element_in": player_in, "element_out": player_out}
     points = {(p, g): p * 100 + g for p in (1, 2, 3, 4) for g in range(1, 9)}
     moves = [move(1, 2, 1, 2), move(2, 4, 3, 1), move(3, 4, 4, 3), move(4, 5, 2, 4, result="do"), move(5, 6, 2, 4)]
-    pickups, drops = ls.transfer_verdicts(moves, points, NAMES, draft_gws=[1, 7], last_gw=8)
+    pickups, drops = ls.transfer_verdicts(ls.squad_moves(moves, [], NAMES), points, draft_gws=[1, 7], last_gw=8)
     found = {(r["player"], r["from_gw"], r["to_gw"]): r["points"] for r in pickups}
     # 3 came and went within GW4. The refused move does nothing. GW7 is a new draft.
     assert found == {(1, 2, 3): 205, (4, 4, 5): 809, (2, 6, 6): 206}
@@ -83,7 +83,7 @@ def test_transfer_rankings():
                 "element_in": player_in, "element_out": player_out}
     points = {(1, g): 5 for g in range(1, 11)} | {(2, g): 6 for g in range(5, 11)} | {(3, 10): 17} | {(4, 9): 1, (4, 10): 30}
     moves = [move(1, 1, 1, 11), move(2, 5, 2, 12), move(3, 10, 3, 13), move(4, 7, 4, 14)]
-    pickups, _ = ls.transfer_verdicts(moves, points, NAMES, [1], 10)
+    pickups, _ = ls.transfer_verdicts(ls.squad_moves(moves, [], NAMES), points, [1], 10)
     # 1 has the most points, but 4 and 2 the most per week. 3 has had only one week.
     assert [(m["player"], m["per_week"]) for m in ls.top_per_week(pickups, 5)] == [(4, 7.75), (2, 6), (1, 5)]
     assert [m["player"] for m in ls.top_per_week(pickups, 2)] == [4, 2]
@@ -113,12 +113,25 @@ def test_trades_end_ownership_but_are_not_listed():
              "state": "p", "tradeitem_set": [{"element_in": 3, "element_out": 1}]}
 
     def verdicts(state):
-        pickups, drops = ls.transfer_verdicts([pickup], points, NAMES, [1], 6, [{**trade, "state": state}])
+        pickups, drops = ls.transfer_verdicts(ls.squad_moves([pickup], [{**trade, "state": state}], NAMES), points, [1], 6)
         return ([(r["owner"], r["player"], r["from_gw"], r["to_gw"]) for r in found] for found in (pickups, drops))
     assert list(verdicts("p")) == [[("T0", 1, 2, 3)], [("T0", 2, 2, 6)]]
     assert list(verdicts("v")) == [[("T0", 1, 2, 6)], [("T0", 2, 2, 6)]]
 
 
 def test_squad_report():
-    rows = ls.squad_report({100: [1, 2], 101: [3, 4]}, {(1, 1): 5, (2, 2): 1, (3, 1): 9, (4, 3): 50}, NAMES, 2)
-    assert [(r["owner"], r["points"], r["best"], r["worst"]) for r in rows] == [("T1", 9, 3, 4), ("T0", 6, 1, 2)]
+    def move(gw, player_in, player_out, day):
+        return {"added": f"2026-10-{day:02}", "event": gw, "entry": 100, "result": "a", "element_in": player_in, "element_out": player_out}
+    trade = {"event": 3, "offered_entry": 100, "received_entry": 101, "response_time": "2026-10-09", "state": "p",
+             "tradeitem_set": [{"element_in": 3, "element_out": 2}]}
+    # 1 leaves for GW2 and is back for GW4. 5 leaves and returns within GW2. GW5 is after the report ends.
+    moves = [move(2, 9, 1, 1), move(2, 9, 5, 2), move(2, 5, 9, 3), move(4, 1, 9, 10), move(5, 9, 5, 11)]
+    history = ls.squad_moves(moves, [trade], NAMES)
+    points = {(p, gw): p * 10 + gw for p in (1, 2, 3, 5) for gw in range(1, 6)}
+    first, second = ls.squad_report({101: [3], 100: [1, 2, 5]}, points, NAMES, 4, history)
+    assert (first["owner"], first["points"], first["kept"], first["after"]) == ("T0", 350, 278, 72)
+    assert first["players"] == [
+        {"player": 5, "points": 210, "kept": 210, "after": 0, "changes": []},
+        {"player": 2, "points": 90, "kept": 43, "after": 47, "changes": [(3, "traded")]},
+        {"player": 1, "points": 50, "kept": 25, "after": 25, "changes": [(2, "dropped"), (4, "back")]}]
+    assert second["players"] == [{"player": 3, "points": 130, "kept": 63, "after": 67, "changes": [(3, "traded")]}]

@@ -57,12 +57,8 @@ def weekly_awards(results, gw):
             "biggest_thrashing": best(wins, lambda r: r["points"] - r["rival_points"])}
 
 
-def transfer_verdicts(transactions, points, owner_names, draft_gws, last_gw, trades=()):
-    """(pickups, drops): [{owner, player, from_gw, to_gw, points, per_week, early_to_gw, early_points}].
-
-    points: {(draft player ID, gw): FPL points}. draft_gws: the first gameweek of every draft; each one resets squads.
-    A pickup earns what the player scored while that team had him. A drop costs what he scored
-    until that team took him back or squads were next reset. A trade ends or restarts both, but is not listed itself."""
+def squad_moves(transactions, trades, owner_names):
+    """{(owner, player): [(gw, "in", "out", "traded in" or "traded out")]}, in order. Each takes effect from its gameweek."""
     moves = [(t["event"], t["added"], t["entry"], t["element_in"], t["element_out"], ("in", "out"))
              for t in transactions if t["result"] == "a"]
     for t in trades:
@@ -70,17 +66,26 @@ def transfer_verdicts(transactions, points, owner_names, draft_gws, last_gw, tra
             for item in t["tradeitem_set"]:
                 sides = (t["offered_entry"], item["element_in"], item["element_out"]), \
                         (t["received_entry"], item["element_out"], item["element_in"])
-                moves += [(t["event"], t["response_time"], *side, ("traded", "traded")) for side in sides]
-    history = defaultdict(list)  # (owner, player) -> [(gw, "in", "out" or "traded")]
+                moves += [(t["event"], t["response_time"], *side, ("traded in", "traded out")) for side in sides]
+    history = defaultdict(list)
     for gw, _, entry, player_in, player_out, kinds in sorted(moves):
         owner = owner_names.get(entry)
         if owner:
             history[owner, player_in].append((gw, kinds[0]))
             history[owner, player_out].append((gw, kinds[1]))
+    return history
+
+
+def transfer_verdicts(history, points, draft_gws, last_gw):
+    """(pickups, drops): [{owner, player, from_gw, to_gw, points, per_week, early_to_gw, early_points}].
+
+    history: from `squad_moves`. points: {(draft player ID, gw): FPL points}. draft_gws: the first gameweek of every draft; each one resets squads.
+    A pickup earns what the player scored while that team had him. A drop costs what he scored
+    until that team took him back or squads were next reset. A trade ends or restarts both, but is not listed itself."""
     pickups, drops = [], []
     for (owner, player), moves in history.items():
         for i, (gw, kind) in enumerate(moves):
-            if kind == "traded":
+            if kind.startswith("traded"):
                 continue
             ends = [g - 1 for g in draft_gws if g > gw] + [last_gw]
             if i + 1 < len(moves):
@@ -123,13 +128,25 @@ def draft_report(picks, points, owner_names, first_gw, last_gw, neighbours=10):
     return sorted(rows, key=lambda r: -r["gain"])
 
 
-def squad_report(squads, points, owner_names, last_gw):
-    """[{owner, points, best, best_points, worst, worst_points, to_gw}], best squad first, for the squads as drafted.
-    squads: {entry ID: player IDs}. For a draft whose pick order is not known."""
+def squad_report(squads, points, owner_names, last_gw, history):
+    """[{owner, points, kept, after, players, to_gw}], best squad first, for the squads as drafted.
+
+    players: [{player, points, kept, after, changes}], best first. kept: points while the team had him. after: the rest.
+    changes: [(gw, "dropped", "traded" or "back")]. squads: {entry ID: player IDs}. history: from `squad_moves`."""
     rows = []
     for entry, squad in squads.items():
-        scored = {player: sum(points.get((player, gw), 0) for gw in range(1, last_gw + 1)) for player in squad}
-        best, worst = max(scored, key=scored.get), min(scored, key=scored.get)
-        rows.append({"owner": owner_names[entry], "points": sum(scored.values()), "best": best, "best_points": scored[best],
-                     "worst": worst, "worst_points": scored[worst], "to_gw": last_gw})
+        owner, players = owner_names[entry], []
+        for player in squad:
+            kinds = dict(history.get((owner, player), ()))  # the last move of each gameweek is the one that counts
+            had_him, kept, after, changes = True, 0, 0, []
+            for gw in range(1, last_gw + 1):
+                has_him = kinds[gw] in ("in", "traded in") if gw in kinds else had_him
+                if has_him != had_him:
+                    changes.append((gw, "back" if has_him else "dropped" if kinds[gw] == "out" else "traded"))
+                had_him, scored = has_him, points.get((player, gw), 0)
+                kept, after = (kept + scored, after) if has_him else (kept, after + scored)
+            players.append({"player": player, "points": kept + after, "kept": kept, "after": after, "changes": changes})
+        players.sort(key=lambda p: -p["points"])
+        rows.append({"owner": owner, "players": players, "to_gw": last_gw,
+                     **{key: sum(p[key] for p in players) for key in ("points", "kept", "after")}})
     return sorted(rows, key=lambda r: -r["points"])

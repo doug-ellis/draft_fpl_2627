@@ -49,7 +49,7 @@ def test_page_survives_missing_data(history):
     full = league.build_league(make_raw(), good, history)
     assert full.last_gw == 1 and full.pickups == [] and full.drafted[0]["points"] == 6
     no_moves = league.build_league(make_raw(trades=None), good, history)
-    assert no_moves.pickups is None and no_moves.drafted
+    assert no_moves.pickups is None and no_moves.drafted is None and no_moves.results
     for raw, source in ((make_raw(classic=None), good), (make_raw(), GameweekPoints(fail))):
         part = league.build_league(raw, source, history)
         assert part.results and part.pickups is None and part.drafted is None
@@ -73,6 +73,13 @@ def test_place_change(place, deserved_place, shown):
 @pytest.mark.parametrize("points, longest, width", [(5, 10, "50.0%"), (10, 10, "100.0%"), (-1, 10, "0.0%"), (0, 0, "0.0%")])
 def test_move_bar(points, longest, width):
     assert f"width: {width}" in str(league.move_bar("Saka", "Doug · GW1", points, longest, 1))
+
+
+def test_split_bar():
+    html = str(league.split_bar("Saka", "Saka", "", {"points": 30, "kept": 10, "after": 20}, 40))
+    assert 'class="kept" style="width: 25.0%"' in html and 'class="after" style="width: 50.0%"' in html
+    assert "%" not in str(league.split_bar("Saka", "Saka", "", {"points": -1, "kept": -1, "after": 0}, 0))
+    assert league.change_note([(5, "dropped"), (9, "back")]) == "Dropped GW5, back GW9" and league.change_note([]) == ""
 
 
 def test_saved_moves_survive_fpl_clearing_its_copy(history):

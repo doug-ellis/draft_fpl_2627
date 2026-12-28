@@ -112,22 +112,26 @@ table.players { width: 100%; }
 .awards { display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: .75rem; margin-top: .5rem; }
 .award { border: 1px solid var(--line); border-top: 4px solid var(--mine); border-radius: 8px; padding: .75rem; }
 .award .fact { margin-top: .35rem; }
-@media (max-width: 600px) { .picks { font-size: .85rem; } .picks .muted { display: none; } .picks td, .picks th { padding: .3rem .25rem; }
-  .picks td { overflow-wrap: anywhere; } }
+.split-chart { --kept: #1f77b4; --after: #d9730d; max-width: 900px; }
+.split-legend { display: flex; flex-wrap: wrap; gap: .25rem 1.25rem; margin: .5rem 0; font-size: .9rem; } .split-legend > span { display: flex; gap: .4rem; align-items: center; }
+.split { display: flex; gap: 2px; } .split > div { height: 14px; } .split > div:last-child { border-radius: 0 4px 4px 0; }
+.kept, .dot.kept { background: var(--kept); } .after, .dot.after { background: var(--after); }
+.split-chart .move { grid-template-columns: 11rem minmax(0, 1fr) 2.5rem; min-height: 2.4rem; }
+@media (max-width: 600px) { .split-chart .move { grid-template-columns: 9.5rem minmax(0, 1fr) 2.2rem; } }
 .luck-chart { --name: 8rem; max-width: 900px; --actual: #1f77b4; --deserved: #d9730d; font-size: .9rem; padding-right: .75rem; }
 .luck-legend { display: flex; gap: 1.25rem; margin: .3rem 0 .4rem var(--name); } .luck-legend > span { display: flex; gap: .4rem; align-items: center; }
 .luck-rows { position: relative; } .luck-grid { position: absolute; inset: 0 0 0 calc(var(--name) + .75rem); }
 .grid-line { position: absolute; top: 0; bottom: 0; border-left: 1px solid var(--line); }
 .luck-row { display: grid; grid-template-columns: var(--name) minmax(0, 1fr); gap: .75rem; align-items: center; min-height: 2rem; position: relative; }
-.luck-rows .luck-row:hover { background: rgb(31 119 180 / 8%); }
+.tip-row { position: relative; } .tip-rows .tip-row:hover { background: rgb(31 119 180 / 8%); }
 .luck-name { display: grid; grid-template-columns: 2.2rem minmax(0, 1fr); align-items: center; overflow-wrap: anywhere; line-height: 1.1; }
 .place-change { color: var(--quiet); font-size: .8rem; font-weight: 600; font-variant-numeric: tabular-nums; }
 .place-change.up { color: #14803c; } .place-change.down { color: #c62828; }
-.luck-tip { visibility: hidden; position: absolute; z-index: 2; bottom: calc(100% + 2px); right: 0; pointer-events: none; padding: .4rem .6rem;
+.tip { visibility: hidden; position: absolute; z-index: 2; bottom: calc(100% + 2px); right: 0; pointer-events: none; padding: .4rem .6rem;
   border-radius: 6px; background: #26323c; color: #fff; font-size: .85rem; }
-.luck-rows .luck-row:hover .luck-tip, .luck-row:focus .luck-tip { visibility: visible; }
+.tip-rows .tip-row:hover .tip, .tip-row:focus .tip { visibility: visible; }
 /* A tapped row keeps its numbers until another is hovered over. */
-.luck-rows:has(.luck-row:hover) .luck-row:focus:not(:hover) .luck-tip { visibility: hidden; }
+.tip-rows:has(.tip-row:hover) .tip-row:focus:not(:hover) .tip { visibility: hidden; }
 .lane { position: relative; height: 1rem; } .stick { position: absolute; top: calc(50% - 1px); height: 2px; background: var(--quiet); }
 .dot { display: inline-block; width: 12px; height: 12px; border-radius: 50%; background: var(--actual); }
 /* The deserved dot is bigger, so it still shows when both are in the same place. */
