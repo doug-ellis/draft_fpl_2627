@@ -23,13 +23,14 @@ def finished_results(details, owner_names):
 
 
 def luck_table(results):
-    """[{owner, actual, deserved, luck}], luckiest first. Deserved: 3 for the week's best score down to 0 for the worst."""
+    """[{owner, actual, deserved, luck}], most deserved points first.
+    Deserved: 3 for the week's best score down to 0 for the worst."""
     df = pd.DataFrame(results).rename(columns={"owner": "owner_name", "points": "actual_points"})
     df = compute_expected_league_points(df)
     totals = df.groupby("owner_name")[["league_points", "expected_league_points"]].sum()
     rows = [{"owner": owner, "actual": int(actual), "deserved": deserved, "luck": actual - deserved}
             for owner, actual, deserved in totals.itertuples()]
-    return sorted(rows, key=lambda r: -r["luck"])
+    return sorted(rows, key=lambda r: (-r["deserved"], -r["actual"]))
 
 
 def weekly_awards(results, gw):

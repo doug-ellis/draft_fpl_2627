@@ -30,6 +30,7 @@ def test_results_luck_and_awards(seed):
     results = ls.finished_results(details, NAMES)
     assert {r["gw"] for r in results} == {1, 2, 3, 4, 5} and len(results) == 50
     table = ls.luck_table(results)
+    assert [r["deserved"] for r in table] == sorted((r["deserved"] for r in table), reverse=True)
     for row in table:
         mine = [r for r in results if r["owner"] == row["owner"]]
         assert row["actual"] == sum(r["league_points"] for r in mine)

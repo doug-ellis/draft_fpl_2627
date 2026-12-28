@@ -1,4 +1,5 @@
 import json
+import re
 import sys
 from pathlib import Path
 
@@ -53,6 +54,15 @@ def test_page_survives_missing_data(history):
         part = league.build_league(raw, source, history)
         assert part.results and part.pickups is None and part.drafted is None
     assert league.build_league(make_raw(finished=False), good, history).last_gw is None
+
+
+@pytest.mark.parametrize("points", [[(0, 0.0)], [(3, 3.0), (0, 1.5)], [(31, 34.7), (12, 9.33)], [(90, 71.2), (40, 41.0)]])
+def test_luck_chart_fits_its_axis(points):
+    rows = [{"owner": f"T{i}", "actual": a, "deserved": d, "luck": a - d} for i, (a, d) in enumerate(points)]
+    html = str(league.luck_chart(rows))
+    places = [float(p) for p in re.findall(r"left: ?([-\d.]+)%", html)]
+    assert places and all(0 <= p <= 100 for p in places)
+    assert html.count('class="dot actual"') == len(rows) + 1  # one each, and the legend's
 
 
 def test_saved_moves_survive_fpl_clearing_its_copy(history):

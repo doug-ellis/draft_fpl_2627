@@ -21,7 +21,7 @@ each device. Changing the password logs every device out.
 
 ## League page
 
-Awards, the luck table, transfers and the draft report, for finished gameweeks. It uses only FPL's league data, and must never
+Awards, the expected league table, transfers and the draft report, for finished gameweeks. It uses only FPL's league data, and must never
 show a forecast, because rivals can read it. The calculations are in `league_stats.py`.
 
 `league_history/` keeps the league's transactions and trades in case FPL clears them at the redraft. Save the latest

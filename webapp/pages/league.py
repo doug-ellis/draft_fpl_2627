@@ -1,5 +1,6 @@
 """The public League page: fun stats from FPL's own data. Visitors see this without logging in."""
 import asyncio
+import math
 from dataclasses import dataclass
 
 import requests
@@ -23,7 +24,7 @@ def page_ui():
         ui.output_ui("header"),
         ui.div(ui.div(ui.h3("Weekly awards"), ui.input_select("gw", None, [], width="10rem"), class_="award-head"),
                ui.output_ui("awards"), class_="panel league-section"),
-        ui.div(ui.h3("Luck table"), ui.output_ui("luck"), class_="panel league-section"),
+        ui.div(ui.h3("Expected league table"), ui.output_ui("luck"), class_="panel league-section"),
         ui.div(ui.h3("Transfer hall of fame and shame"), ui.output_ui("moves"), class_="panel league-section"),
         ui.div(ui.h3("Draft report"),
                ui.navset_underline(ui.nav_panel("First draft", ui.output_ui("first_draft")),
@@ -89,6 +90,35 @@ def table(head, rows):
         class_="players")
 
 
+def luck_chart(rows):
+    """A row for each team, in the order given: a dot for actual points, a dot for deserved, and a line between them."""
+    values = [r[kind] for r in rows for kind in ("actual", "deserved")]
+    step = next(s for s in (1, 2, 5, 10, 20, 50) if (max(values) - min(values)) / s <= 5)
+    low = math.floor(min(values) / step) * step
+    high = max(math.ceil(max(values) / step) * step, low + step)
+
+    def place(value):
+        return f"{(value - low) / (high - low) * 100:.2f}%"
+
+    def lane(r):
+        left, right = sorted((r["actual"], r["deserved"]))
+        return ui.div(
+            ui.span(r["owner"], class_="luck-name"),
+            ui.div(ui.span(class_="stick", style=f"left: {place(left)}; right: calc(100% - {place(right)})"),
+                   ui.span(class_="dot deserved", style=f"left: {place(r['deserved'])}"),
+                   ui.span(class_="dot actual", style=f"left: {place(r['actual'])}"), class_="lane"),
+            class_="luck-row",
+            title=f"{r['owner']}: {r['actual']} actual, {r['deserved']:.1f} deserved, {r['luck']:+.1f} luck")
+    ticks = [ui.span(tick, style=f"left: {place(tick)}") for tick in range(low, high + 1, step)]
+    grid = [ui.span(class_="grid-line", style=f"left: {place(tick)}") for tick in range(low, high + 1, step)]
+    return ui.div(
+        ui.div(ui.span(ui.span(class_="dot actual"), "Actual"), ui.span(ui.span(class_="dot deserved"), "Deserved"),
+               class_="luck-legend"),
+        ui.div(ui.div(*grid, class_="luck-grid"), *[lane(r) for r in rows], class_="luck-rows"),
+        ui.div(ui.span(), ui.div(*ticks, class_="luck-ticks"), class_="luck-row"),
+        ui.div("League points", class_="luck-axis-title"), class_="luck-chart")
+
+
 def weeks(row):
     return f"GW{row['from_gw']}" if row["from_gw"] == row["to_gw"] else f"GW{row['from_gw']}–{row['to_gw']}"
 
@@ -146,11 +176,12 @@ def page_server(input, output, session):
     def luck():
         if note := coming_soon():
             return note
-        rows = [(r["owner"], r["actual"], f"{r['deserved']:.1f}", f"{r['luck']:+.1f}")
-                for r in stats.luck_table(league().results)]
-        return ui.div(ui.p("Deserved points: 3 for the week's best score, 0 for the worst, and evenly spaced in between.",
-                           class_="muted"),
-                      table([("Team", False), ("Actual", True), ("Deserved", True), ("Luck", True)], rows))
+        teams = stats.luck_table(league().results)
+        rows = [(r["owner"], r["actual"], f"{r['deserved']:.1f}", f"{r['luck']:+.1f}") for r in teams]
+        return ui.div(ui.p("Deserved points: 3 for the week's best score, 0 for the worst, and evenly spaced in between. "
+                           "Luck is actual minus deserved.", class_="muted"),
+                      ui.div(ui.div(table([("Team", False), ("Actual", True), ("Deserved", True), ("Luck", True)], rows)),
+                             luck_chart(teams), class_="two-columns"))
 
     def player(player_id):
         name, club = league().players.get(player_id, ("Unknown player", ""))
