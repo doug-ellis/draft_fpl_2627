@@ -67,6 +67,21 @@ def test_transfers_follow_ownership():
     assert found == {(2, 2, 5): 814, (1, 4, 6): 315, (3, 4, 6): 915, (4, 6, 6): 406}
 
 
+def test_transfer_rankings():
+    def move(n, gw, player_in, player_out):
+        return {"added": f"2026-10-{n:02}T00:00:00Z", "event": gw, "entry": 100, "result": "a",
+                "element_in": player_in, "element_out": player_out}
+    points = {(1, g): 5 for g in range(1, 11)} | {(2, g): 6 for g in range(5, 11)} | {(3, 10): 17} | {(4, 9): 1, (4, 10): 30}
+    moves = [move(1, 1, 1, 11), move(2, 5, 2, 12), move(3, 10, 3, 13), move(4, 7, 4, 14)]
+    pickups, _ = ls.transfer_verdicts(moves, points, NAMES, [1], 10)
+    # 1 has the most points, but 4 and 2 the most per week. 3 has had only one week.
+    assert [(m["player"], m["per_week"]) for m in ls.top_per_week(pickups, 5)] == [(4, 7.75), (2, 6), (1, 5)]
+    assert [m["player"] for m in ls.top_per_week(pickups, 2)] == [4, 2]
+    # 4's big week was his fourth, so it does not count here.
+    found = [(m["player"], m["from_gw"], m["early_to_gw"], m["early_points"]) for m in ls.top_early(pickups, 5)]
+    assert found == [(2, 5, 7, 18), (3, 10, 10, 17), (1, 1, 3, 15), (4, 7, 9, 1)]
+
+
 def test_draft_report():
     points = {(p, 20): 10 for p in range(1, 31)} | {(15, 20): 40, (3, 20): 0}
     rows = ls.draft_report([(p, 100, p) for p in range(1, 31)], points, NAMES, 20, 20)

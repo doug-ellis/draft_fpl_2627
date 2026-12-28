@@ -119,8 +119,8 @@ def luck_chart(rows):
         ui.div("League points", class_="luck-axis-title"), class_="luck-chart")
 
 
-def weeks(row):
-    return f"GW{row['from_gw']}" if row["from_gw"] == row["to_gw"] else f"GW{row['from_gw']}–{row['to_gw']}"
+def weeks(first, last):
+    return ui.span(f"GW{first}" if first == last else f"GW{first}–{last}", class_="text-nowrap")
 
 
 @module.server
@@ -194,15 +194,22 @@ def page_server(input, output, session):
         if league().pickups is None:
             return ui.p(NO_PLAYER_DATA, class_="muted")
 
-        def ranking(title, moves):
-            rows = [(player(m["player"]), m["owner"], weeks(m), m["points"]) for m in moves[:MOVES_SHOWN]]
-            head = [("Player", False), ("Team", False), ("Weeks", False), ("Points", True)]
-            return ui.div(ui.h4(title), table(head, rows) if rows else ui.p("Coming soon.", class_="muted"))
+        def ranking(title, moves, points_title, to_gw, points):
+            rows = [(player(m["player"]), m["owner"], weeks(m["from_gw"], m[to_gw]), points(m)) for m in moves]
+            head = [("Player", False), ("Team", False), ("Weeks", False), (points_title, True)]
+            return ui.div(ui.h5(title), table(head, rows) if rows else ui.p("Coming soon.", class_="muted"))
+
+        def both(top, *columns):
+            return ui.div(ranking("Best pickups", top(league().pickups, MOVES_SHOWN), *columns),
+                          ranking("Worst drops", top(league().drops, MOVES_SHOWN), *columns), class_="two-columns")
         return ui.div(
             ui.p("Pickups count what he scored while that team had him. Drops count what he scored after leaving, until "
                  "that team took him back or the next draft. Both count whether or not he was in the starting line-up.",
                  class_="muted"),
-            ui.div(ranking("Best pickups", league().pickups), ranking("Worst drops", league().drops), class_="two-columns"))
+            ui.h4("Points per week", ui.span(f"Moves that lasted at least {stats.MIN_GWS_PER_WEEK} gameweeks", class_="muted")),
+            both(stats.top_per_week, "Per week", "to_gw", lambda m: f"{m['per_week']:.1f}"),
+            ui.h4(f"First {stats.EARLY_GWS} gameweeks", ui.span("Total points straight after the move", class_="muted")),
+            both(stats.top_early, "Points", "early_to_gw", lambda m: m["early_points"]))
 
     @render.ui
     def first_draft():

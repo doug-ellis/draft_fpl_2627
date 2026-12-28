@@ -4,6 +4,9 @@ from collections import defaultdict
 from league_points import compute_expected_league_points
 import pandas as pd
 
+EARLY_GWS = 3  # a move's first gameweeks, ranked on their own
+MIN_GWS_PER_WEEK = 4  # shorter spells are left out of points per week, or one good week would top it
+
 
 def finished_results(details, owner_names):
     """[{gw, owner, points, rival, rival_points, league_points}], two rows a match, for gameweeks that are over.
@@ -49,7 +52,7 @@ def weekly_awards(results, gw):
 
 
 def transfer_verdicts(transactions, points, owner_names, draft_gws, last_gw, trades=()):
-    """(pickups, drops), best first: [{owner, player, from_gw, to_gw, points}].
+    """(pickups, drops): [{owner, player, from_gw, to_gw, points, per_week, early_to_gw, early_points}].
 
     points: {(draft player ID, gw): FPL points}. draft_gws: the first gameweek of every draft; each one resets squads.
     A pickup earns what the player scored while that team had him. A drop costs what he scored
@@ -79,11 +82,23 @@ def transfer_verdicts(transactions, points, owner_names, draft_gws, last_gw, tra
             to_gw = min(ends)
             if to_gw < gw:
                 continue  # reversed within the same gameweek, or not played yet
-            row = {"owner": owner, "player": player, "from_gw": gw, "to_gw": to_gw,
-                   "points": sum(points.get((player, g), 0) for g in range(gw, to_gw + 1))}
+            scores = [points.get((player, g), 0) for g in range(gw, to_gw + 1)]
+            row = {"owner": owner, "player": player, "from_gw": gw, "to_gw": to_gw, "points": sum(scores),
+                   "per_week": sum(scores) / len(scores), "early_to_gw": min(to_gw, gw + EARLY_GWS - 1),
+                   "early_points": sum(scores[:EARLY_GWS])}
             (pickups if kind == "in" else drops).append(row)
-    by_points = lambda r: -r["points"]
-    return sorted(pickups, key=by_points), sorted(drops, key=by_points)
+    return pickups, drops
+
+
+def top_per_week(moves, count):
+    """The moves with the most points per week, among those that lasted long enough to judge."""
+    long_enough = [m for m in moves if m["to_gw"] - m["from_gw"] + 1 >= MIN_GWS_PER_WEEK]
+    return sorted(long_enough, key=lambda m: (-m["per_week"], -m["points"]))[:count]
+
+
+def top_early(moves, count):
+    """The moves with the most points in their first gameweeks."""
+    return sorted(moves, key=lambda m: (-m["early_points"], -m["per_week"]))[:count]
 
 
 def draft_report(picks, points, owner_names, first_gw, last_gw, neighbours=10):
