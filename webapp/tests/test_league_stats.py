@@ -1,0 +1,98 @@
+import random
+import re
+import sys
+from pathlib import Path
+
+import pytest
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+import main  # noqa: F401  (puts the other folders on the path)
+import league_stats as ls
+
+NAMES = {100 + i: f"T{i}" for i in range(10)}
+
+
+def make_details(rng, finished=5, started=6):
+    matches = []
+    for gw in range(1, 9):
+        teams = rng.sample(range(10), 10)
+        for a, b in zip(teams[::2], teams[1::2]):
+            played = gw <= started
+            matches.append({"event": gw, "finished": gw <= finished, "started": played, "league_entry_1": a, "league_entry_2": b,
+                            "league_entry_1_points": rng.randint(20, 40) if played else 0,
+                            "league_entry_2_points": rng.randint(20, 40) if played else 0})
+    return {"matches": matches, "league_entries": [{"id": i, "entry_id": 100 + i} for i in range(10)]}
+
+
+@pytest.mark.parametrize("seed", range(20))
+def test_results_luck_and_awards(seed):
+    details = make_details(random.Random(seed))
+    results = ls.finished_results(details, NAMES)
+    assert {r["gw"] for r in results} == {1, 2, 3, 4, 5} and len(results) == 50
+    table = ls.luck_table(results)
+    for row in table:
+        mine = [r for r in results if r["owner"] == row["owner"]]
+        assert row["actual"] == sum(r["league_points"] for r in mine)
+        deserved = 0
+        for r in mine:  # the same thing, worked out by playing everyone each week
+            others = [o["points"] for o in results if o["gw"] == r["gw"] and o["owner"] != r["owner"]]
+            deserved += sum(3 if r["points"] > p else 1.5 if r["points"] == p else 0 for p in others) / 9
+        assert row["deserved"] == pytest.approx(deserved)
+    awards = ls.weekly_awards(results, 5)
+    week = [r for r in results if r["gw"] == 5]
+    assert all(r["points"] == max(x["points"] for x in week) for r in awards["top_score"])
+    assert all(r["points"] < r["rival_points"] for r in awards["unluckiest_loss"])
+    assert all(r["points"] > r["rival_points"] for r in awards["luckiest_win"] + awards["biggest_thrashing"])
+
+
+def test_all_draws_give_no_winner_awards():
+    results = [{"gw": 1, "owner": o, "points": 30, "rival": r, "rival_points": 30, "league_points": 1}
+               for o, r in (("A", "B"), ("B", "A"))]
+    awards = ls.weekly_awards(results, 1)
+    assert len(awards["top_score"]) == 2 and not awards["luckiest_win"] and not awards["unluckiest_loss"]
+
+
+def test_transfers_follow_ownership():
+    def move(n, gw, player_in, player_out, result="a"):
+        return {"id": n, "added": f"2026-10-{n:02}T00:00:00Z", "event": gw, "entry": 100, "result": result,
+                "element_in": player_in, "element_out": player_out}
+    points = {(p, g): p * 100 + g for p in (1, 2, 3, 4) for g in range(1, 9)}
+    moves = [move(1, 2, 1, 2), move(2, 4, 3, 1), move(3, 4, 4, 3), move(4, 5, 2, 4, result="do"), move(5, 6, 2, 4)]
+    pickups, drops = ls.transfer_verdicts(moves, points, NAMES, draft_gws=[1, 7], last_gw=8)
+    found = {(r["player"], r["from_gw"], r["to_gw"]): r["points"] for r in pickups}
+    # 3 came and went within GW4. The refused move does nothing. GW7 is a new draft.
+    assert found == {(1, 2, 3): 205, (4, 4, 5): 809, (2, 6, 6): 206}
+    found = {(r["player"], r["from_gw"], r["to_gw"]): r["points"] for r in drops}
+    assert found == {(2, 2, 5): 814, (1, 4, 6): 315, (3, 4, 6): 915, (4, 6, 6): 406}
+
+
+def test_draft_report():
+    points = {(p, 20): 10 for p in range(1, 31)} | {(15, 20): 40, (3, 20): 0}
+    rows = ls.draft_report([(p, 100, p) for p in range(1, 31)], points, NAMES, 20, 20)
+    assert rows[0]["player"] == 15 and rows[0]["gain"] == 30 and rows[-1]["player"] == 3
+
+
+def test_public_code_never_touches_forecasts():
+    folder = Path(ls.__file__).parent
+    for path in (folder / "league_stats.py", folder / "pages" / "league.py"):
+        code = path.read_text(encoding="utf-8")
+        for word in ("build_week", "find_forecast", "predictions", "planner", "transfer_session", "draft_board", "watchlist"):
+            assert not re.search(word, code), f"{path.name} mentions {word}"
+
+
+def test_trades_end_ownership_but_are_not_listed():
+    points = {(p, g): p * 100 + g for p in (1, 2, 3) for g in range(1, 7)}
+    pickup = {"id": 1, "added": "2026-10-01T00:00:00Z", "event": 2, "entry": 100, "result": "a", "element_in": 1, "element_out": 2}
+    trade = {"id": 1, "event": 4, "offered_entry": 100, "received_entry": 101, "response_time": "2026-10-20T00:00:00Z",
+             "state": "p", "tradeitem_set": [{"element_in": 3, "element_out": 1}]}
+
+    def verdicts(state):
+        pickups, drops = ls.transfer_verdicts([pickup], points, NAMES, [1], 6, [{**trade, "state": state}])
+        return ([(r["owner"], r["player"], r["from_gw"], r["to_gw"]) for r in found] for found in (pickups, drops))
+    assert list(verdicts("p")) == [[("T0", 1, 2, 3)], [("T0", 2, 2, 6)]]
+    assert list(verdicts("v")) == [[("T0", 1, 2, 6)], [("T0", 2, 2, 6)]]
+
+
+def test_squad_report():
+    rows = ls.squad_report({100: [1, 2], 101: [3, 4]}, {(1, 1): 5, (2, 2): 1, (3, 1): 9, (4, 3): 50}, NAMES, 2)
+    assert [(r["owner"], r["points"], r["best"], r["worst"]) for r in rows] == [("T1", 9, 3, 4), ("T0", 6, 1, 2)]

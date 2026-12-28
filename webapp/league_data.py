@@ -1,4 +1,5 @@
 """Live league data joined to the weekly forecast, for the transfer pages."""
+import json
 import re
 import threading
 import time
@@ -19,6 +20,8 @@ PREDICTIONS_DIR = TRANSFER_DIR / "outputs" / "predictions"
 ME = "Doug"
 LAST_GW = 38
 CACHE_SECONDS = 300
+# Saved by auto_update.py. Shown only if the site cannot be reached and there is nothing newer.
+SNAPSHOT = Path(__file__).resolve().parent / "fpl_snapshot.json"
 
 DRAFT = "https://draft.premierleague.com/api/"
 CLASSIC = "https://fantasy.premierleague.com/api/"
@@ -27,12 +30,13 @@ URLS = {
     "details": DRAFT + "league/3875/details",
     "element_status": DRAFT + "league/3875/element-status",
     "transactions": DRAFT + "draft/league/3875/transactions",
+    "trades": DRAFT + "draft/league/3875/trades",
     "game": DRAFT + "game",
     "classic": CLASSIC + "bootstrap-static/",
     "fixtures": CLASSIC + "fixtures/",
 }
 # Only decoration comes from these, so the page still works without them.
-OPTIONAL = {"transactions", "classic"}
+OPTIONAL = {"transactions", "trades", "classic"}
 
 
 class DataError(Exception):
@@ -57,8 +61,9 @@ def fetch_all():
 class LiveData:
     """The last successful fetch, shared by every tab."""
 
-    def __init__(self, fetch=fetch_all):
+    def __init__(self, fetch=fetch_all, snapshot=None):
         self._fetch = fetch
+        self._snapshot = snapshot
         self._lock = threading.Lock()
         self.raw = None
         self.fetched_at = 0.0
@@ -74,13 +79,16 @@ class LiveData:
                     self.error = None
                 except (requests.RequestException, ValueError) as e:
                     self.error = f"{type(e).__name__}"
+                    if self.raw is None and self._snapshot and self._snapshot.exists():
+                        saved = json.loads(self._snapshot.read_text(encoding="utf-8"))
+                        self.raw, self.fetched_at = saved["raw"], saved["fetched_at"]
                     if self.raw is None:
                         raise DataError("The FPL site could not be reached, and there is no earlier data to show. "
                                         "Check your connection and press Refresh.") from e
             return self.raw
 
 
-live = LiveData()
+live = LiveData(snapshot=SNAPSHOT)
 
 
 # --- Forecast ---

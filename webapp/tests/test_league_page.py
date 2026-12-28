@@ -1,0 +1,63 @@
+import json
+import sys
+from pathlib import Path
+
+import pytest
+import requests
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+import main  # noqa: F401  (puts the other folders on the path)
+import league_history
+from gameweek_points import GameweekPoints
+from pages import league
+from squad_selection import get_owner_dict
+
+ENTRIES = [int(entry) for entry in get_owner_dict()]
+
+
+def make_raw(finished=True, **changes):
+    matches = [{"event": 1, "finished": finished, "started": finished, "league_entry_1": i, "league_entry_1_points": 30 + i,
+                "league_entry_2": i + 1, "league_entry_2_points": 20} for i in range(0, 10, 2)]
+    return {"details": {"matches": matches, "league_entries": [{"id": i, "entry_id": e} for i, e in enumerate(ENTRIES)],
+                        "league": {"drafts": [{"event": 1}, {"event": 20}]}},
+            "bootstrap": {"teams": [{"id": 1, "short_name": "ARS"}],
+                          "elements": [{"id": 7, "code": 70, "web_name": "Saka", "team": 1}]},
+            "classic": {"elements": [{"id": 9, "code": 70}]},
+            "transactions": {"transactions": []}, "trades": {"trades": []}, **changes}
+
+
+@pytest.fixture
+def history(tmp_path):
+    (tmp_path / "original_squads.json").write_text(json.dumps({str(e): [7] for e in ENTRIES}))
+    return tmp_path
+
+
+def test_points_are_matched_by_code_and_fetched_once():
+    fetched = []
+    source = GameweekPoints(lambda gw: fetched.append(gw) or {9: gw * 10, 8: 1})
+    raw = make_raw()
+    for gws in ([1], [1, 2]):
+        points = source.get(gws, raw["bootstrap"]["elements"], raw["classic"]["elements"])
+    assert points == {(7, 1): 10, (7, 2): 20} and fetched == [1, 2]
+
+
+def test_page_survives_missing_data(history):
+    def fail(gw):
+        raise requests.ConnectionError
+    good = GameweekPoints(lambda gw: {9: 6})
+    full = league.build_league(make_raw(), good, history)
+    assert full.last_gw == 1 and full.pickups == [] and full.drafted[0]["points"] == 6
+    no_moves = league.build_league(make_raw(trades=None), good, history)
+    assert no_moves.pickups is None and no_moves.drafted
+    for raw, source in ((make_raw(classic=None), good), (make_raw(), GameweekPoints(fail))):
+        part = league.build_league(raw, source, history)
+        assert part.results and part.pickups is None and part.drafted is None
+    assert league.build_league(make_raw(finished=False), good, history).last_gw is None
+
+
+def test_saved_moves_survive_fpl_clearing_its_copy(history):
+    raw = {"transactions": {"transactions": [{"id": 1, "result": "a"}]}, "trades": {"trades": []}}
+    league_history.save(raw, history)
+    raw["transactions"]["transactions"] = [{"id": 2, "result": "a"}]
+    league_history.save(raw, history)
+    assert [t["id"] for t in league_history.read_saved("transactions", history)] == [1, 2]
