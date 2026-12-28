@@ -249,6 +249,83 @@ def test_features_and_their_smoothing():
     assert last["last_minutes"] == 30
 
 
+def with_matches(season_df, name, matches):
+    """matches: gameweek -> values to set for one player, who otherwise has no cards."""
+    season_df = season_df.copy()
+    player = season_df["full_name"] == name
+    season_df.loc[player, ["red_cards", "yellow_cards"]] = 0
+    for gw, values in matches.items():
+        season_df.loc[player & (season_df["gw"] == gw), list(values)] = list(values.values())
+    return season_df
+
+
+BANNED = "first2_last1"
+OUT = {"minutes": 0, "starts": 0, "total_points": 0}
+
+
+def missed_gws(matches, n_gws=38):
+    season_df = with_matches(two_speed_data(make_season(25, n_gws))[0], BANNED, matches)
+    # Shuffled, because the result must line up with the rows it was given.
+    season_df = season_df.sample(frac=1, random_state=1)
+    missed = two_speed.missed_through_ban(season_df)
+    assert missed.index.equals(season_df.index) and missed.dtype == bool
+    assert not missed[season_df["full_name"] != BANNED].any()
+    return sorted(season_df.loc[missed, "gw"])
+
+
+@pytest.mark.parametrize("n_missed", [1, 2, 3])
+def test_form_after_a_red_card_ban_is_as_before_it(n_missed):
+    season_df, names = two_speed_data(make_season(25, 10 + n_missed))
+    season_df = with_matches(season_df, BANNED, {10: {"red_cards": 1}, **{11 + n: OUT for n in range(n_missed)}})
+    strengths = two_speed.get_team_strengths(season_df, names)
+    form = lambda df, gw: two_speed.take_snapshot(two_speed.get_player_form(df), strengths, gw)[0].loc[BANNED]
+    after = form(season_df[~two_speed.missed_through_ban(season_df)], 11 + n_missed)
+    pd.testing.assert_series_equal(after, form(season_df, 11))
+    assert after["last_minutes"] == 90 and form(season_df, 11 + n_missed)["last_minutes"] == 0
+
+
+@pytest.mark.parametrize("matches, expected", [
+    ({10: {"red_cards": 1}, 11: OUT, 12: OUT, 13: OUT, 14: OUT}, [11, 12, 13]),  # then left out
+    ({10: {"red_cards": 1}, 11: OUT, 13: OUT}, [11]),  # playing in GW12 ends the ban
+    ({**{gw: {"yellow_cards": 1} for gw in (1, 2, 3, 4, 19)}, 20: OUT, 21: OUT}, [20]),
+    ({**{gw: {"yellow_cards": 1} for gw in (1, 2, 3, 4, 20)}, 21: OUT}, []),
+    ({**{gw: {"yellow_cards": 1} for gw in (*range(1, 10), 32)}, 33: OUT, 34: OUT, 35: OUT}, [33, 34]),
+    ({**{gw: {"yellow_cards": 1} for gw in (*range(1, 10), 33)}, 34: OUT}, []),
+    ({10: OUT, 11: OUT}, []),  # no cards
+])
+def test_matches_missed_through_a_ban(matches, expected):
+    assert missed_gws(matches) == expected
+
+
+def test_bans_change_only_the_player_form_of_the_two_speed_forecast(run, monkeypatch):
+    """GW13 is missed after a red card in GW12. The other clubs and the training data do not change."""
+    def season(year, n_gws):
+        df = make_season(year, n_gws)
+        if year != 27:
+            return df
+        df = with_matches(df.assign(full_name=df["name"].map(wrangle.clean_name)), BANNED, {12: {"red_cards": 1}, 13: OUT})
+        return df.drop(columns="full_name")
+    monkeypatch.setattr(wrangle, "import_data_from_vastaav", season)
+    seen = []
+    get_strengths = two_speed.get_team_strengths
+    monkeypatch.setattr(two_speed, "get_team_strengths", lambda df, names: seen.append(len(df)) or get_strengths(df, names))
+
+    fixed = run("fixed", "--transfers", "off")
+    full_season = 13 * len(CLUBS) * len(SQUAD)
+    assert seen[-1] == full_season
+    single = run("single", "--form", "single", "--transfers", "off")
+    ignore_bans = lambda df: pd.Series(False, index=df.index)
+    monkeypatch.setattr(two_speed, "missed_through_ban", ignore_bans)
+    old = run("old", "--transfers", "off")
+    assert seen[-1] == full_season
+    pd.testing.assert_frame_equal(fixed.drop(index=BANNED), old.drop(index=BANNED))
+    points = [f"gw{gw}_predicted_points_adj" for gw in (14, 15, 16)]
+    assert (fixed.loc[BANNED, points] != old.loc[BANNED, points]).all()
+
+    monkeypatch.setattr(two_speed, "missed_through_ban", lambda df: pytest.fail("single does not look at bans"))
+    pd.testing.assert_frame_equal(single, run("single again", "--form", "single", "--transfers", "off"))
+
+
 def test_team_strength():
     season_df, names = two_speed_data(make_season(25, 1))
     strengths = two_speed.get_team_strengths(season_df, names).set_index("team")

@@ -388,8 +388,9 @@ def main():
     if is_two_speed:
         fitted = fit_light_model(training_df, features, args.model)
         season_df = get_gw_df(args.pred_gw - 1, args.pred_year)
+        # Matches missed through suspension say nothing about whether a player will be picked afterwards.
         player_form, team_strengths = two_speed.take_snapshot(
-            two_speed.get_player_form(season_df),
+            two_speed.get_player_form(season_df[~two_speed.missed_through_ban(season_df)]),
             two_speed.get_team_strengths(season_df, get_teamcodes(args.pred_year)), args.pred_gw)
     else:
         model_dict, _, scaler_dict = create_model(training_df, features, model_func, test=False)

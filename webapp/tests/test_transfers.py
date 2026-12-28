@@ -240,6 +240,13 @@ def test_week_stops_at_the_redraft(raw, tmp_path):
     assert week.players[1]["matches"][-1]["opponent"] == "TOT" and week.players[1]["before_fixtures"][17] == 3.0
 
 
+def test_suspended_player_has_his_normal_forecast_after_the_ban(raw, tmp_path):
+    write_forecast(tmp_path, raw)
+    raw["bootstrap"]["elements"][0].update(status="s", chance_of_playing_next_round=0, news="Suspended until 30 Dec")
+    week = build(raw, tmp_path)
+    assert [week.players[1]["points"][gw] for gw in week.next_gws(6)] == [0.0, 3.0, 3.0, 3.0, 3.0, 3.0]
+
+
 def test_missing_results_are_flagged(raw, tmp_path):
     write_forecast(tmp_path, raw)
     folder = write_results(tmp_path / "old", last_gw=15)

@@ -21,6 +21,30 @@ def smooth(df, group, columns, alpha, adjust):
     return df.groupby(group, group_keys=False)[columns].apply(lambda x: x.ewm(alpha=alpha, adjust=adjust).mean())
 
 
+def missed_through_ban(season_df):
+    """True for each match a player missed through suspension, worked out from his cards.
+    After a red card: up to 3 matches in a row with 0 minutes. After a 5th yellow by GW19: 1.
+    After a 10th by GW32: 2. Playing ends the ban."""
+    df = season_df.sort_values(['full_name', 'gw', 'kickoff_time'])
+    missed = pd.Series(False, index=df.index)
+    for _, rows in df.groupby('full_name'):
+        left = yellows = 0
+        for row in rows[['minutes', 'red_cards', 'yellow_cards', 'gw']].itertuples():
+            if left and row.minutes == 0:
+                missed[row.Index] = True
+                left -= 1
+            else:
+                left = 0
+            before, yellows = yellows, yellows + row.yellow_cards
+            if row.red_cards:
+                left = 3
+            elif before < 5 <= yellows and row.gw <= 19:
+                left = 1
+            elif before < 10 <= yellows and row.gw <= 32:
+                left = 2
+    return missed.reindex(season_df.index)
+
+
 def get_player_form(season_df):
     """One row per player and match, in order, with their form after that match."""
     df = season_df.sort_values(['full_name', 'gw', 'kickoff_time']).reset_index(drop=True)

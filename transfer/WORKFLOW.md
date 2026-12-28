@@ -31,6 +31,9 @@ Optional flags:
   opponent on neutral ground, and `fixture_diff_index` is the first divided by the second (1 if
   `predicted_points` is below 0.1). The features are in `two_speed.py`.
   Goalkeepers' red cards are ignored, because there are too few to learn from.
+  Matches missed through suspension are left out of a player's form, so a ban does not make him
+  look like a non-starter. They are worked out from his league cards, so bans from cup matches
+  are not caught, and up to 3 missed matches after a red card count as the ban.
 - **`single`** is the earlier model, with one memory length for everything. `--alpha` (0.6),
   `--rolling-gws` (4), `--avg-type` (`ewma`) and `--fixture-weight` (0.5) only work with it.
   `--fixture-weight` is how much of the fixture adjustment to apply. That adjustment is a
