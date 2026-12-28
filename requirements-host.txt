@@ -1,0 +1,11 @@
+# For the hosted web app only. xgboost-cpu is xgboost without the large GPU files.
+matplotlib==3.11.2
+numpy==2.5.5
+pandas==3.1.2
+python-multipart==0.0.37
+requests==2.34.2
+scikit-learn==1.10.0
+shiny==1.11.0
+Unidecode==1.4.0
+uvicorn==0.58.0
+xgboost-cpu==3.5.0

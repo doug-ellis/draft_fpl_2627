@@ -1,0 +1,26 @@
+# Change this to a free name. It becomes the address: https://<app>.fly.dev
+app = "CHANGE-ME"
+primary_region = "lhr"
+
+[env]
+  FPL_HOSTED = "1"
+  PORT = "8080"
+  TZ = "Europe/London"
+
+[http_service]
+  internal_port = 8080
+  force_https = true
+  # Sleep when nobody is using it, and wake on the next visit. Running time is what costs money.
+  auto_stop_machines = "suspend"
+  auto_start_machines = true
+  min_machines_running = 0
+
+  [http_service.concurrency]
+    # Count open pages, so that it does not sleep while someone is using it
+    type = "connections"
+    soft_limit = 50
+    hard_limit = 100
+
+[[vm]]
+  size = "shared-cpu-1x"
+  memory = "512mb"
