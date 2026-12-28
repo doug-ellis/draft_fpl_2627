@@ -1,0 +1,17 @@
+# Leave out everything, then let in what the app reads
+**
+!requirements-host.txt
+!transfer/*.py
+!transfer/outputs/predictions/predicted_horizon_*.csv
+!transfer/outputs/feature_contributions
+!transfer/outputs/fixture_difficulty
+!transfer/outputs/scraped_data/data/2026-27/players_raw.csv
+!transfer/outputs/scraped_data/data/2026-27/gws/gw*.csv
+!midseason_draft/*.py
+!midseason_draft/overrides.csv
+!midseason_draft/outputs/draft_board.csv
+!midseason_draft/outputs/pick_order.json
+!midseason_draft/outputs/watchlist.txt
+!webapp
+webapp/tests
+**/__pycache__

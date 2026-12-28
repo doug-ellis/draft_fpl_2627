@@ -308,7 +308,7 @@ def browse(monkeypatch, loop):
     def browse(test, n=1):
         async def run():
             browsers = [Browser() for _ in range(n)]
-            sessions = [main.app._create_session(browser) for browser in browsers]
+            sessions = [main.private_app._create_session(browser) for browser in browsers]
             tasks = [asyncio.create_task(session._run()) for session in sessions]
             try:
                 await asyncio.wait_for(test(*browsers), 30)

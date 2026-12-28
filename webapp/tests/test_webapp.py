@@ -32,8 +32,8 @@ def next_number(store):
 
 
 def test_every_page_loads():
-    html = str(main.app_ui)
-    for page in main.PAGES:
+    html = main.private_app.ui["html"] if isinstance(main.private_app.ui, dict) else str(main.private_app.ui)
+    for page in main.PRIVATE_PAGES:
         assert callable(page.module.page_server)
         assert f'data-value="{page.id}"' in html
 

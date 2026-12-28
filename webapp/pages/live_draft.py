@@ -1,5 +1,6 @@
 """The draft itself, real or mock."""
 import asyncio
+import os
 
 from shiny import module, reactive, render, req, ui
 
@@ -191,6 +192,8 @@ def page_server(input, output, session):
         slots = {"table": f"Current table ({ds.ME} picks {table.index(ds.ME) + 1})" if table else "Listed order"}
         slots |= {str(i): f"{ds.ME} picks {i}" for i in range(1, logic.N_TEAMS + 1)}
         return ui.div(
+            ui.div("Picks saved here can be lost at any time. Use the app on your PC for the real draft.",
+                   class_="notice") if os.environ.get("FPL_HOSTED") else None,
             ui.div("This is a rehearsal board, using data up to "
                    f"GW{info['anchor_gw'] - 1}. Rebuild it on the Prepare page before the real draft.",
                    class_="notice") if info and info["anchor_gw"] < 19 else None,
