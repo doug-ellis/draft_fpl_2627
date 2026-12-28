@@ -184,4 +184,5 @@ def page_server(input, output, session):
         return ui.div(
             ui.p(f"What the 15 players each team drafted in August scored in GW1–{league().drafted[0]['to_gw']}, "
                  "whether or not the team kept them.", class_="muted tab-note"),
-            table([("Team", False), ("Points", True), ("Best pick", False), ("Worst pick", False)], rows))
+            ui.div(table([("Team", False), ("Points", True), ("Best pick", False), ("Worst pick", False)], rows),
+                   class_="picks"))

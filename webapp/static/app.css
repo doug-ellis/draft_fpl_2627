@@ -109,3 +109,5 @@ table.players { width: 100%; }
 .awards { display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: .75rem; margin-top: .5rem; }
 .award { border: 1px solid var(--line); border-top: 4px solid var(--mine); border-radius: 8px; padding: .75rem; }
 .award .fact { margin-top: .35rem; }
+@media (max-width: 600px) { .picks { font-size: .85rem; } .picks .muted { display: none; } .picks td, .picks th { padding: .3rem .25rem; }
+  .picks td { overflow-wrap: anywhere; } }
