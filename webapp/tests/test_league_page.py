@@ -70,6 +70,11 @@ def test_place_change(place, deserved_place, shown):
     assert shown in str(league.place_change({"place": place, "deserved_place": deserved_place}))
 
 
+@pytest.mark.parametrize("points, longest, width", [(5, 10, "50.0%"), (10, 10, "100.0%"), (-1, 10, "0.0%"), (0, 0, "0.0%")])
+def test_move_bar(points, longest, width):
+    assert f"width: {width}" in str(league.move_bar("Saka", "Doug · GW1", points, longest, 1))
+
+
 def test_saved_moves_survive_fpl_clearing_its_copy(history):
     raw = {"transactions": {"transactions": [{"id": 1, "result": "a"}]}, "trades": {"trades": []}}
     league_history.save(raw, history)

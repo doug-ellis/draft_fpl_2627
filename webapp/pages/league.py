@@ -12,7 +12,7 @@ import league_stats as stats
 from gameweek_points import gameweek_points
 from squad_selection import get_owner_dict
 
-MOVES_SHOWN = 5
+MOVES_SHOWN = 10
 AWARDS = {"top_score": "Top score", "unluckiest_loss": "Unluckiest loss", "luckiest_win": "Luckiest win",
           "biggest_thrashing": "Biggest thrashing"}
 NO_PLAYER_DATA = "FPL's player data could not be loaded just now. Try again in a few minutes."
@@ -25,7 +25,11 @@ def page_ui():
         ui.div(ui.div(ui.h3("Weekly awards"), ui.input_select("gw", None, [], width="10rem"), class_="award-head"),
                ui.output_ui("awards"), class_="panel league-section"),
         ui.div(ui.h3("Expected league table"), ui.output_ui("luck"), class_="panel league-section"),
-        ui.div(ui.h3("Transfer hall of fame and shame"), ui.output_ui("moves"), class_="panel league-section"),
+        ui.div(ui.h3("Transfer hall of fame and shame"),
+               ui.p("Points scored after each move, on the bench or not.", class_="muted"),
+               ui.navset_underline(ui.nav_panel(f"Per week ({stats.MIN_GWS_PER_WEEK}+ weeks)", ui.output_ui("moves_per_week")),
+                                   ui.nav_panel(f"First {stats.EARLY_GWS} weeks", ui.output_ui("moves_early"))),
+               class_="panel league-section"),
         ui.div(ui.h3("Draft report"),
                ui.navset_underline(ui.nav_panel("First draft", ui.output_ui("first_draft")),
                                    ui.nav_panel("Redraft", ui.p("Coming soon: the first report arrives after GW22.",
@@ -131,7 +135,15 @@ def luck_chart(rows):
 
 
 def weeks(first, last):
-    return ui.span(f"GW{first}" if first == last else f"GW{first}–{last}", class_="text-nowrap")
+    return f"GW{first}" if first == last else f"GW{first}–{last}"
+
+
+def move_bar(name, detail, points, longest, digits):
+    """One transfer: who, then a bar for the points. longest: the points that fill the whole width."""
+    width = max(points, 0) / longest * 100 if longest > 0 else 0
+    return ui.div(ui.div(ui.div(name), ui.div(detail, class_="muted")),
+                  ui.div(ui.div(class_="move-fill", style=f"width: {width:.1f}%")),
+                  ui.strong(f"{points:.{digits}f}", class_="move-points"), class_="move")
 
 
 @module.server
@@ -198,29 +210,27 @@ def page_server(input, output, session):
         name, club = league().players.get(player_id, ("Unknown player", ""))
         return ui.span(ui.strong(name), " ", ui.span(club, class_="muted"))
 
-    @render.ui
-    def moves():
+    def moves(top, to_gw, points, digits):
         if note := coming_soon():
             return note
         if league().pickups is None:
-            return ui.p(NO_PLAYER_DATA, class_="muted")
+            return ui.p(NO_PLAYER_DATA, class_="muted tab-note")
+        pickups, drops = top(league().pickups, MOVES_SHOWN), top(league().drops, MOVES_SHOWN)
+        longest = max((m[points] for m in pickups + drops), default=0)  # both lists share a scale
 
-        def ranking(title, moves, points_title, to_gw, points):
-            rows = [(player(m["player"]), m["owner"], weeks(m["from_gw"], m[to_gw]), points(m)) for m in moves]
-            head = [("Player", False), ("Team", False), ("Weeks", False), (points_title, True)]
-            return ui.div(ui.h5(title), table(head, rows) if rows else ui.p("Coming soon.", class_="muted"))
+        def bars(title, kind, found):
+            rows = [move_bar(player(m["player"]), f"{m['owner']} · {weeks(m['from_gw'], m[to_gw])}", m[points], longest, digits)
+                    for m in found]
+            return ui.div(ui.h4(title), *(rows or [ui.p("Coming soon.", class_="muted")]), class_=f"moves {kind}")
+        return ui.div(bars("Best pickups", "fame", pickups), bars("Worst drops", "shame", drops), class_="two-columns tab-note")
 
-        def both(top, *columns):
-            return ui.div(ranking("Best pickups", top(league().pickups, MOVES_SHOWN), *columns),
-                          ranking("Worst drops", top(league().drops, MOVES_SHOWN), *columns), class_="two-columns")
-        return ui.div(
-            ui.p("Pickups count what he scored while that team had him. Drops count what he scored after leaving, until "
-                 "that team took him back or the next draft. Both count whether or not he was in the starting line-up.",
-                 class_="muted"),
-            ui.h4("Points per week", ui.span(f"Moves that lasted at least {stats.MIN_GWS_PER_WEEK} gameweeks", class_="muted")),
-            both(stats.top_per_week, "Per week", "to_gw", lambda m: f"{m['per_week']:.1f}"),
-            ui.h4(f"First {stats.EARLY_GWS} gameweeks", ui.span("Total points straight after the move", class_="muted")),
-            both(stats.top_early, "Points", "early_to_gw", lambda m: m["early_points"]))
+    @render.ui
+    def moves_per_week():
+        return moves(stats.top_per_week, "to_gw", "per_week", 1)
+
+    @render.ui
+    def moves_early():
+        return moves(stats.top_early, "early_to_gw", "early_points", 0)
 
     @render.ui
     def first_draft():
