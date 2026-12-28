@@ -1,0 +1,53 @@
+{
+ "trades": [
+  {
+   "event": 1,
+   "id": 9902,
+   "offered_entry": 15210,
+   "offer_time": "2026-08-10T19:43:07.904756Z",
+   "received_entry": 14974,
+   "response_time": "2026-08-10T19:49:29.275662Z",
+   "state": "v",
+   "tradeitem_set": [
+    {
+     "element_in": 411,
+     "element_out": 248
+    }
+   ]
+  },
+  {
+   "event": 13,
+   "id": 479568,
+   "offered_entry": 14973,
+   "offer_time": "2026-11-28T22:32:12.527995Z",
+   "received_entry": 14970,
+   "response_time": "2026-11-28T22:33:11.044186Z",
+   "state": "p",
+   "tradeitem_set": [
+    {
+     "element_in": 40,
+     "element_out": 428
+    },
+    {
+     "element_in": 129,
+     "element_out": 127
+    }
+   ]
+  },
+  {
+   "event": 15,
+   "id": 509821,
+   "offered_entry": 14969,
+   "offer_time": "2026-12-07T18:09:33.144816Z",
+   "received_entry": 14970,
+   "response_time": "2026-12-07T18:09:38.970959Z",
+   "state": "p",
+   "tradeitem_set": [
+    {
+     "element_in": 330,
+     "element_out": 555
+    }
+   ]
+  }
+ ]
+}
