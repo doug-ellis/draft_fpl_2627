@@ -46,6 +46,16 @@ def test_results_luck_and_awards(seed):
     assert all(r["points"] > r["rival_points"] for r in awards["luckiest_win"] + awards["biggest_thrashing"])
 
 
+def test_luck_table_places():
+    def match(gw, a, a_points, b, b_points):
+        won = 3 if a_points > b_points else 0
+        return [{"gw": gw, "owner": a, "points": a_points, "rival": b, "rival_points": b_points, "league_points": won},
+                {"gw": gw, "owner": b, "points": b_points, "rival": a, "rival_points": a_points, "league_points": 3 - won}]
+    table = ls.luck_table(match(1, "A", 50, "B", 40) + match(1, "C", 30, "D", 20))
+    # A and C both won, and A scored more. B lost with the second-best score.
+    assert [(r["owner"], r["place"], r["deserved_place"]) for r in table] == [("A", 1, 1), ("B", 3, 2), ("C", 2, 3), ("D", 4, 4)]
+
+
 def test_all_draws_give_no_winner_awards():
     results = [{"gw": 1, "owner": o, "points": 30, "rival": r, "rival_points": 30, "league_points": 1}
                for o, r in (("A", "B"), ("B", "A"))]

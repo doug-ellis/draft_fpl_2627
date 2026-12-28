@@ -90,8 +90,17 @@ def table(head, rows):
         class_="players")
 
 
+def place_change(row):
+    """An arrow and a number: how many places higher or lower the team would be in the expected table."""
+    change = row["place"] - row["deserved_place"]
+    if not change:
+        return ui.span("–", class_="place-change")
+    return ui.span(f"{'▲' if change > 0 else '▼'}{abs(change)}", class_=f"place-change {'up' if change > 0 else 'down'}")
+
+
 def luck_chart(rows):
-    """A row for each team, in the order given: a dot for actual points, a dot for deserved, and a line between them."""
+    """A row for each team, in the order given: a dot for actual points, a dot for deserved, and a line between them.
+    Hovering over a row, or tapping it, shows the exact numbers."""
     values = [r[kind] for r in rows for kind in ("actual", "deserved")]
     step = next(s for s in (1, 2, 5, 10, 20, 50) if (max(values) - min(values)) / s <= 5)
     low = math.floor(min(values) / step) * step
@@ -102,13 +111,15 @@ def luck_chart(rows):
 
     def lane(r):
         left, right = sorted((r["actual"], r["deserved"]))
+        places = f"Place: {r['place']} actual, {r['deserved_place']} deserved"
+        points = f"Points: {r['actual']} actual, {r['deserved']:.1f} deserved, {r['luck']:+.1f} luck"
         return ui.div(
-            ui.span(r["owner"], class_="luck-name"),
+            ui.span(place_change(r), ui.span(r["owner"]), class_="luck-name"),
             ui.div(ui.span(class_="stick", style=f"left: {place(left)}; right: calc(100% - {place(right)})"),
                    ui.span(class_="dot deserved", style=f"left: {place(r['deserved'])}"),
                    ui.span(class_="dot actual", style=f"left: {place(r['actual'])}"), class_="lane"),
-            class_="luck-row",
-            title=f"{r['owner']}: {r['actual']} actual, {r['deserved']:.1f} deserved, {r['luck']:+.1f} luck")
+            ui.div(ui.strong(r["owner"]), ui.div(points), ui.div(places), class_="luck-tip"),
+            class_="luck-row", tabindex="0", role="img", aria_label=f"{r['owner']}. {points}. {places}")
     ticks = [ui.span(tick, style=f"left: {place(tick)}") for tick in range(low, high + 1, step)]
     grid = [ui.span(class_="grid-line", style=f"left: {place(tick)}") for tick in range(low, high + 1, step)]
     return ui.div(
@@ -177,11 +188,11 @@ def page_server(input, output, session):
         if note := coming_soon():
             return note
         teams = stats.luck_table(league().results)
-        rows = [(r["owner"], r["actual"], f"{r['deserved']:.1f}", f"{r['luck']:+.1f}") for r in teams]
         return ui.div(ui.p("Deserved points: 3 for the week's best score, 0 for the worst, and evenly spaced in between. "
-                           "Luck is actual minus deserved.", class_="muted"),
-                      ui.div(ui.div(table([("Team", False), ("Actual", True), ("Deserved", True), ("Luck", True)], rows)),
-                             luck_chart(teams), class_="two-columns"))
+                           "Luck is actual minus deserved. The arrows show how many places higher or lower each team would be "
+                           "if everyone had the points they deserved. Hover over or tap a team for the exact numbers.",
+                           class_="muted"),
+                      luck_chart(teams))
 
     def player(player_id):
         name, club = league().players.get(player_id, ("Unknown player", ""))

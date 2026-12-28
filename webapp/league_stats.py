@@ -26,14 +26,20 @@ def finished_results(details, owner_names):
 
 
 def luck_table(results):
-    """[{owner, actual, deserved, luck}], most deserved points first.
-    Deserved: 3 for the week's best score down to 0 for the worst."""
+    """[{owner, actual, deserved, luck, place, deserved_place}], most deserved points first.
+    Deserved: 3 for the week's best score down to 0 for the worst.
+    Teams level on league points are placed by total points scored, as FPL does."""
     df = pd.DataFrame(results).rename(columns={"owner": "owner_name", "points": "actual_points"})
     df = compute_expected_league_points(df)
-    totals = df.groupby("owner_name")[["league_points", "expected_league_points"]].sum()
-    rows = [{"owner": owner, "actual": int(actual), "deserved": deserved, "luck": actual - deserved}
-            for owner, actual, deserved in totals.itertuples()]
-    return sorted(rows, key=lambda r: (-r["deserved"], -r["actual"]))
+    totals = df.groupby("owner_name")[["league_points", "expected_league_points", "actual_points"]].sum()
+    rows = [{"owner": owner, "actual": int(actual), "deserved": deserved, "luck": actual - deserved,
+             "scored": scored} for owner, actual, deserved, scored in totals.itertuples()]
+    for place, row in enumerate(sorted(rows, key=lambda r: (-r["actual"], -r["scored"])), 1):
+        row["place"] = place
+    rows.sort(key=lambda r: (-r["deserved"], r["place"]))
+    for place, row in enumerate(rows, 1):
+        row["deserved_place"] = place
+    return rows
 
 
 def weekly_awards(results, gw):

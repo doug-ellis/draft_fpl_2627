@@ -58,11 +58,16 @@ def test_page_survives_missing_data(history):
 
 @pytest.mark.parametrize("points", [[(0, 0.0)], [(3, 3.0), (0, 1.5)], [(31, 34.7), (12, 9.33)], [(90, 71.2), (40, 41.0)]])
 def test_luck_chart_fits_its_axis(points):
-    rows = [{"owner": f"T{i}", "actual": a, "deserved": d, "luck": a - d} for i, (a, d) in enumerate(points)]
+    rows = [{"owner": f"T{i}", "actual": a, "deserved": d, "luck": a - d, "place": i + 1, "deserved_place": i + 1} for i, (a, d) in enumerate(points)]
     html = str(league.luck_chart(rows))
     places = [float(p) for p in re.findall(r"left: ?([-\d.]+)%", html)]
     assert places and all(0 <= p <= 100 for p in places)
     assert html.count('class="dot actual"') == len(rows) + 1  # one each, and the legend's
+
+
+@pytest.mark.parametrize("place, deserved_place, shown", [(3, 1, "up\">▲2<"), (1, 4, "down\">▼3<"), (2, 2, "\">–<")])
+def test_place_change(place, deserved_place, shown):
+    assert shown in str(league.place_change({"place": place, "deserved_place": deserved_place}))
 
 
 def test_saved_moves_survive_fpl_clearing_its_copy(history):
