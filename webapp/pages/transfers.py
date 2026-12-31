@@ -1,4 +1,4 @@
-"""This week's transfers: who is worth picking up or dropping in each position, and the numbers behind it."""
+"""The Data page: scraping and forecasting, then who is worth picking up or dropping in each position."""
 from datetime import datetime, timezone
 
 from shiny import module, reactive, render, req, ui
@@ -6,12 +6,15 @@ from shiny import module, reactive, render, req, ui
 import draft_logic
 import league_data as ld
 import transfer_logic as tl
+from jobs import HOSTED
+from pages import update_data
 from transfer_session import get_transfer_session
 
 ME = ld.ME
 ROWS_SHOWN = 40
 PICK_UPS_SHOWN = 8
 WEEKS_SHOWN = 6
+POSITION_NAMES = {"GK": "Goalkeepers", "DEF": "Defenders", "MID": "Midfielders", "FWD": "Forwards"}
 RANKINGS = {"horizon": "Adjusted points until the redraft", "six": "Adjusted points, next 6 gameweeks",
             "next": "Adjusted points, next gameweek", "predicted": "Predicted points, next gameweek"}
 
@@ -24,6 +27,8 @@ def number(value, digits=1):
 @module.ui
 def page_ui():
     return ui.div(
+        ui.p("Scraping and forecasting run on the PC, or by themselves twice a day on GitHub.", class_="muted") if HOSTED
+        else update_data.controls_ui("update"),
         ui.output_ui("header"),
         ui.div(
             ui.input_select("rank_by", "Rank by", RANKINGS),
@@ -31,7 +36,10 @@ def page_ui():
             ui.input_action_button("refresh", "Refresh", class_="btn-outline-secondary btn-sm"),
             class_="controls"),
         ui.div(ui.output_ui("plan_view"), class_="panel plan-panel"),
-        ui.output_ui("positions"),
+        ui.div(ui.navset_card_underline(
+            *[ui.nav_panel(name, ui.output_ui(f"players_{position}"), value=position)
+              for position, name in POSITION_NAMES.items()],
+            id="position_tab", footer=ui.card_footer(ui.output_ui("table_notes"))), class_="position"),
         ui.navset_card_underline(
             ui.nav_panel("Line-up", ui.output_ui("my_team")),
             ui.nav_panel("All free agents",
@@ -155,6 +163,8 @@ def page_server(input, output, session):
     ns = session.ns
     shared = get_transfer_session(session)
     loaded, plan = shared.loaded, shared.plan
+    if not HOSTED:
+        update_data.controls_server("update", page="transfers")
     chosen = reactive.value({})  # half a move: {"in": player_id} or {"out": player_id}
 
     # --- Loading ---
@@ -205,7 +215,7 @@ def page_server(input, output, session):
 
     @render.ui
     def header():
-        return header_view(loaded.get(), "Transfers", lambda week, now: [
+        return header_view(loaded.get(), "Data", lambda week, now: [
             waiver_fact(week),
             ui.div(ui.strong(week.opponent or "None"), ui.span(f"your GW{week.gw} opponent"), class_="fact"),
             ui.div(ui.strong(f"GW{week.forecast_gw}"), ui.span(f"forecast made {when(week.forecast_time)}"), class_="fact")])
@@ -245,37 +255,42 @@ def page_server(input, output, session):
             class_="picked" if picked else None)
 
     @render.ui
-    def positions():
-        w, score = week(), scores()
-        available = shown_free_agents()
+    def table_notes():
+        w = week()
         reset = f" The GW{w.redraft_gw} redraft resets every squad, so later weeks are only a guide." \
             if w.redraft_gw and w.redraft_gw > w.gw else ""
-        cards = [ui.p(f"Predicted is the forecast before the fixture. Adjusted allows for the fixture and injuries.{reset} "
-                      "Click a player for their matches and how the forecast is made up.", class_="muted")]
+        return ui.span(f"Predicted is the forecast before the fixture. Adjusted allows for the fixture and injuries.{reset} "
+                       "Click a player for their matches and how the forecast is made up. A player forecast 3 or more is "
+                       "typically 3-4 points out in any one week, so treat small differences as level.", class_="muted")
+
+    def position_table(position):
+        w, score = week(), scores()
         width = len(shown()) + 4
-        for position in tl.POSITIONS:
-            mine = [i for i in w.squads[ME] if w.players[i]["position"] == position]
-            pick_ups, drops, keeps = tl.compare_position(
-                mine, [i for i in available if w.players[i]["position"] == position], score)
+        mine = [i for i in w.squads[ME] if w.players[i]["position"] == position]
+        pick_ups, drops, keeps = tl.compare_position(
+            mine, [i for i in shown_free_agents() if w.players[i]["position"] == position], score)
 
-            def group(title, rows):
-                return [ui.tags.tr(ui.tags.td(title, colspan=str(width)), class_="divider"), *rows]
+        def group(title, rows):
+            return [ui.tags.tr(ui.tags.td(title, colspan=str(width)), class_="divider"), *rows]
 
-            body = group("Pick up: the best free agents", [
-                stats_row(i, "in", f"Ranks above {beats} of your {len(mine)}" if beats else "Ranks below all of yours")
-                for i, beats in pick_ups[:PICK_UPS_SHOWN]] or [ui.tags.tr(ui.tags.td("None available.", colspan=str(width)))])
-            if drops:
-                body += group("Consider dropping: your weakest first", [
-                    stats_row(i, "out", f"{better} free agent{'s rank' if better > 1 else ' ranks'} higher") for i, better in drops])
-            if keeps:
-                body += group("Keep: no free agent ranks higher", [stats_row(i, "out") for i, _ in keeps])
-            cards.append(ui.div(ui.h3(badge(position), {"GK": "Goalkeepers", "DEF": "Defenders", "MID": "Midfielders",
-                                                        "FWD": "Forwards"}[position]),
-                                ui.div(ui.tags.table(stats_head(), ui.tags.tbody(*body), class_="players stats"),
-                                       class_="scroll-x"), class_="panel position"))
-        cards.append(ui.p("A player forecast 3 or more is typically 3-4 points out in any one week, so treat small "
-                          "differences as level.", class_="muted"))
-        return ui.div(*cards)
+        body = group("Pick up: the best free agents", [
+            stats_row(i, "in", f"Ranks above {beats} of your {len(mine)}" if beats else "Ranks below all of yours")
+            for i, beats in pick_ups[:PICK_UPS_SHOWN]] or [ui.tags.tr(ui.tags.td("None available.", colspan=str(width)))])
+        if drops:
+            body += group("Consider dropping: your weakest first", [
+                stats_row(i, "out", f"{better} free agent{'s rank' if better > 1 else ' ranks'} higher") for i, better in drops])
+        if keeps:
+            body += group("Keep: no free agent ranks higher", [stats_row(i, "out") for i, _ in keeps])
+        return ui.div(ui.tags.table(stats_head(), ui.tags.tbody(*body), class_="players stats"), class_="scroll-x")
+
+    def add_position_output(position):
+        @output(id=f"players_{position}")
+        @render.ui
+        def _():
+            return position_table(position)
+
+    for position in tl.POSITIONS:
+        add_position_output(position)
 
     @reactive.effect
     @reactive.event(input.choose)

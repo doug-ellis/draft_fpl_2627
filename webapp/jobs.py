@@ -8,6 +8,9 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
 
+# Set on Fly.io, which has no scraper, little memory, and a disk that is wiped at every restart.
+HOSTED = bool(os.environ.get("FPL_HOSTED"))
+
 
 @dataclass
 class Step:

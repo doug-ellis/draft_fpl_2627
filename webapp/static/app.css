@@ -92,10 +92,10 @@ table.players { width: 100%; }
 .versus { display: grid; grid-template-columns: 2.5rem 1fr 3rem 1fr 2.5rem; gap: .5rem; align-items: center; margin: .3rem 0; }
 .track { background: #eef1f3; height: .9rem; border-radius: 4px; overflow: hidden; } .track.left { display: flex; justify-content: flex-end; }
 .bar { background: #8a97a3; height: 100%; } .mine-bar { background: var(--mine); }
-.job { margin-bottom: 1rem; } .progress-row { display: flex; gap: .75rem; align-items: center; margin: .5rem 0; }
+.update-panel { margin-bottom: 1rem; } .update-panel .buttons { margin-top: 0; } .progress-row { display: flex; gap: .75rem; align-items: center; margin: .5rem 0; }
 .progress-row progress { flex: 1; height: 1rem; accent-color: var(--mine); }
 .controls { align-items: flex-end; } .controls .shiny-input-container { width: auto; min-width: 12rem; }
-.position, .plan-panel { margin-bottom: 1rem; } .position h3 .pos { margin-right: .5rem; }
+.position, .plan-panel { margin-bottom: 1rem; }
 .stats th, .stats td { white-space: nowrap; vertical-align: top; } .stats th[title] { cursor: help; }
 .stats .player-cell { white-space: normal; min-width: 11rem; } .stats .player-cell .pos { margin-right: .4rem; }
 .stats .divider td { font-weight: 600; } .stats .picked td { background: #eef8f3; }

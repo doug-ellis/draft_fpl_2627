@@ -19,7 +19,7 @@ The scraper saves **only the gameweek that is live when it runs**, so GW17, 18 a
 | 18 | Wed 30 Dec, 22:15 | Fri 1 Jan, 18:30 |
 | 19 | Sun 3 Jan, 18:30 | the draft |
 
-Use **Scrape now** on the web app's Data page, which shows progress and these times, or run:
+Use **Scrape results** on the web app's Data page, which shows progress and these times, or run:
 
 ```powershell
 Push-Location transfer/outputs/scraped_data

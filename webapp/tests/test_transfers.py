@@ -13,7 +13,7 @@ import main  # noqa: F401  (puts the other folders on the path)
 import league_data as ld
 import transfer_logic as tl
 from jobs import Job, Step
-from pages import data, transfers
+from pages import transfers, update_data
 from squad_selection import get_best_11, get_owner_dict
 
 TODAY = date(2026, 12, 24)
@@ -437,20 +437,33 @@ def test_scrape_progress_counts_only_new_files(tmp_path):
     (tmp_path / "b" / "gw.csv").write_text("")
     import os
     os.utime(tmp_path / "b" / "gw.csv", (started + 1, started + 1))
-    assert data.scrape_progress(started, tmp_path) == (1, 3)
-    assert data.scrape_progress(started, tmp_path / "missing") is None
+    assert update_data.scrape_progress(started, tmp_path) == (1, 3)
+    assert update_data.scrape_progress(started, tmp_path / "missing") is None
 
 
-def test_forecast_steps_use_the_existing_scripts():
-    for with_notebook, name in ((True, "run_weekly_update.py"), (False, "predict_gw_scores.py")):
-        step = data.forecast_step(17, with_notebook)
-        assert step.args[0].name == name and step.args[0].exists()
-    assert "--skip-scrape" in data.forecast_step(17, True).args
+def test_forecast_uses_the_weekly_script_without_scraping():
+    step = update_data.forecast_step(17)
+    assert step.args[0].name == "run_weekly_update.py" and step.args[0].exists()
+    assert "--skip-scrape" in step.args
+
+
+def test_scrape_text(raw):
+    raw["game"]["current_event"] = 17
+    info = {"current": 17, "next": 18, "windows": ld.scrape_windows(raw, NOW)[:2], "problems": {17: ["1 of 1 matches not finished"]}}
+    text, due = update_data.scrape_text(info)
+    assert "GW17 has 1 match to finish. Scrape after" in text and " and before " in text and not due
+    info["windows"][0]["unfinished"] = 0
+    text, due = update_data.scrape_text({**info, "problems": {17: ["not scraped"]}})
+    assert text.startswith("GW17 needs scraping before ") and "(" not in text and due
+    assert "(too early)" in update_data.scrape_text({**info, "problems": {17: ["too early"]}})[0]
+    text, due = update_data.scrape_text({**info, "problems": {17: []}})
+    assert text.startswith("GW17 is scraped. Scrape GW18 after ") and not due
+    assert update_data.scrape_text({"current": 0, "windows": [], "problems": {}}) == ("There are no results yet.", False)
 
 
 def test_forecast_waits_for_every_earlier_week(monkeypatch, tmp_path, raw):
     import prepare
     monkeypatch.setattr(ld.live, "get", lambda force=False: raw)
     monkeypatch.setattr(prepare, "check_gameweek", lambda gw, fixtures, folder: ["half done"] if gw == 16 else [])
-    assert "GW16 is not ready" in data.missing_results(17)
-    assert data.missing_results(16) is None
+    assert "GW16 is not ready" in update_data.missing_results(17)
+    assert update_data.missing_results(16) is None

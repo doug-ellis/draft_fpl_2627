@@ -1,6 +1,7 @@
-"""The planner's rule, and the plan it shares with the This week page. No network."""
+"""The planner's rule, and the plan it shares with the Data page. No network."""
 import asyncio
 import json
+import re
 import sys
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -14,6 +15,7 @@ import league_data as ld
 import planner
 import transfer_logic as tl
 import transfer_session
+from pages import update_data
 from squad_selection import get_owner_dict
 
 # The best XI is 44 points (4-4-2) and the bench 5, every week. IDs count up from 1, so the goalkeepers
@@ -275,7 +277,7 @@ class Browser(MockConnection):
         self.cause_receive(json.dumps({"method": method, "data": {k.replace("__", "-"): v for k, v in inputs.items()}}))
 
     def open(self, page):
-        outputs = ("planner-header", "planner-body", "transfers-header", "transfers-plan_view", "transfers-positions")
+        outputs = ("planner-header", "planner-body", "transfers-header", "transfers-plan_view", "transfers-players_GK", "transfers-players_FWD")
         self.set("init", page=page, **{"transfers-rank_by": "six", "transfers-fit_only": True, "transfers-position": "All",
                                        "transfers-find": ""}, **{f".clientdata_output_{name}_hidden": False for name in outputs})
 
@@ -362,6 +364,42 @@ def test_either_page_loads_the_data_and_others_do_not(browse):
         assert browse.builds == []
         browser.set(page="transfers")
         await until(lambda: "your GW18 opponent" in browser.html("transfers-header"))
+    browse(test)
+
+
+def test_each_position_has_its_own_table(browse):
+    async def test(browser):
+        browser.open("transfers")
+        await until(lambda: browser.html("transfers-players_GK") and browser.html("transfers-players_FWD"))
+        rows = {pos: browser.html(f"transfers-players_{pos}") for pos in ("GK", "FWD")}
+        for pos, html in rows.items():
+            shown = {int(i) for i in re.findall(r'data-player="(\d+)"', html)}
+            assert shown and {browse.week.players[i]["position"] for i in shown} == {pos}
+            assert {i for i in MINE if browse.week.players[i]["position"] == pos} <= shown
+    browse(test)
+
+
+def test_buttons_start_one_job_each_and_ask_before_an_early_scrape(browse, monkeypatch, tmp_path):
+    window = {"gw": 17, "ready": datetime(2026, 12, 28, 18, tzinfo=timezone.utc), "before": None, "unfinished": 0}
+    started = []
+    monkeypatch.setattr(update_data, "data_status", lambda: {"current": 17, "next": 18, "windows": [window], "problems": {17: ["not scraped"]}})
+    monkeypatch.setattr(update_data, "SCRAPER", tmp_path)
+    monkeypatch.setattr(update_data, "SCRAPED_DIR", tmp_path)
+    monkeypatch.setattr(update_data.job, "start", lambda kind, steps: started.append([step.label for step in steps]) or True)
+
+    async def test(browser):
+        browser.set("init", page="transfers", **{".clientdata_output_transfers-update-scrape_info_hidden": False})
+        await until(lambda: "GW17 needs scraping" in browser.html("transfers-update-scrape_info"))
+        browser.set(**{"transfers-update-forecast:shiny.action": 1})
+        await until(lambda: started == [["Forecasting GW18"]])
+        browser.set(**{"transfers-update-scrape:shiny.action": 1})
+        await until(lambda: started[1:] == [["Scraping"]])
+        window["unfinished"] = 2
+        browser.set(**{"transfers-update-scrape:shiny.action": 2})
+        await until(lambda: "Scrape anyway" in json.dumps(browser.messages))
+        assert len(started) == 2
+        browser.set(**{"transfers-update-scrape_ok:shiny.action": 1})
+        await until(lambda: started[2:] == [["Scraping"]])
     browse(test)
 
 
