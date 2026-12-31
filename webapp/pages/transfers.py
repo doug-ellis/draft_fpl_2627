@@ -7,7 +7,7 @@ import draft_logic
 import league_data as ld
 import transfer_logic as tl
 from jobs import HOSTED
-from pages import update_data
+from pages import github_update, update_data
 from transfer_session import get_transfer_session
 
 ME = ld.ME
@@ -19,6 +19,9 @@ RANKINGS = {"horizon": "Adjusted points until the redraft", "six": "Adjusted poi
             "next": "Adjusted points, next gameweek", "predicted": "Predicted points, next gameweek"}
 
 
+updating = github_update if HOSTED else update_data
+
+
 def number(value, digits=1):
     return "–" if value is None else f"{value:.{digits}f}"
 
@@ -27,8 +30,7 @@ def number(value, digits=1):
 @module.ui
 def page_ui():
     return ui.div(
-        ui.p("Scraping and forecasting run on the PC, or by themselves twice a day on GitHub.", class_="muted") if HOSTED
-        else update_data.controls_ui("update"),
+        updating.controls_ui("update"),
         ui.output_ui("header"),
         ui.div(
             ui.input_select("rank_by", "Rank by", RANKINGS),
@@ -163,8 +165,7 @@ def page_server(input, output, session):
     ns = session.ns
     shared = get_transfer_session(session)
     loaded, plan = shared.loaded, shared.plan
-    if not HOSTED:
-        update_data.controls_server("update", page="transfers")
+    updating.controls_server("update", page="transfers")
     chosen = reactive.value({})  # half a move: {"in": player_id} or {"out": player_id}
 
     # --- Loading ---

@@ -102,11 +102,20 @@ A double gameweek counts both matches. If the fixtures have changed since the fo
 
 ## The hosted site
 
-Fly.io runs the app from the files sent by `fly deploy`, and it sleeps when nobody is using it. The Prepare page and the Data page's
-scrape and forecast buttons are left out, because the host has no scraper. Picks saved on the hosted Live draft page can be lost at any time, so run the real draft on the PC.
+Fly.io runs the app from the files sent by `fly deploy`, and it sleeps when nobody is using it. The Prepare page is left out, because
+the host has no scraper. There, the Data page has one button, which starts the update below on GitHub
+and shows its progress. Picks saved on the hosted Live draft page can be lost at any time, so run the real draft on the PC.
 
-`.github/workflows/update.yml` runs `auto_update.py` on GitHub twice a day. Once a gameweek is final it saves the results to `main`,
-makes the next forecast and deploys. To run it from a phone: github.com, this repo, Actions, Update the site, Run workflow.
+`.github/workflows/update.yml` runs `auto_update.py` on GitHub twice a day, often hours after the time it is set for. Once a gameweek is final it saves the results to `main`,
+makes the next forecast and deploys. To run it at once, use the button on the site's Data page.
+
+That button needs a GitHub fine-grained token for this repo only, with Actions: Read and write. Without one it is a link to GitHub.
+When it expires, make another and save it with the command below. Never put it in a file here.
+
+```powershell
+flyctl secrets set GITHUB_UPDATE_TOKEN="..." -a cottenham-conference-league
+```
+
 If it fails, the site keeps its last good version.
 
 - It adds commits, so `git pull` before working on the PC.

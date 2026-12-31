@@ -1,4 +1,4 @@
-"""The scrape and forecast buttons at the top of the Data page."""
+"""The scrape and forecast buttons at the top of the Data page, on the PC. On the host, see github_update.py."""
 import asyncio
 import time
 from pathlib import Path
