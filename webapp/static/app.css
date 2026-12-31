@@ -124,6 +124,9 @@ table.players { width: 100%; }
 .awards { display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: .75rem; margin-top: .5rem; }
 .award { border: 1px solid var(--line); border-top: 4px solid var(--mine); border-radius: 8px; padding: .75rem; }
 .award .fact { margin-top: .35rem; }
+.swap-awards { margin-top: 1.25rem; grid-template-columns: repeat(auto-fit, minmax(min(300px, 100%), 1fr)); }
+.award .fact + div { margin-top: .35rem; } .worst_drop { border-top-color: #c62828; }
+.best_pickup .dropped .move-fill, .worst_drop .picked-up .move-fill { background: #7d8a96; } .worst_drop .dropped .move-fill { background: #c62828; }
 .split-chart { --kept: #1f77b4; --after: #d9730d; max-width: 900px; }
 .split-legend { display: flex; flex-wrap: wrap; gap: .25rem 1.25rem; margin: .5rem 0; font-size: .9rem; } .split-legend > span { display: flex; gap: .4rem; align-items: center; }
 .split { display: flex; gap: 2px; } .split > div { height: 14px; } .split > div:last-child { border-radius: 0 4px 4px 0; }

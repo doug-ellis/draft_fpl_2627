@@ -15,6 +15,7 @@ from squad_selection import get_owner_dict
 MOVES_SHOWN = 10
 AWARDS = {"top_score": "Top score", "unluckiest_loss": "Unluckiest loss", "luckiest_win": "Luckiest win",
           "biggest_thrashing": "Biggest thrashing"}
+SWAP_AWARDS = {"best_pickup": "Best pickup", "worst_drop": "Worst drop"}
 NO_PLAYER_DATA = "FPL's player data could not be loaded just now. Try again in a few minutes."
 
 
@@ -52,6 +53,7 @@ class League:
     pickups: list | None  # None: could not be loaded
     drops: list | None
     drafted: list | None
+    swaps: list | None
 
 
 def build_league(raw, points_source=gameweek_points, history_dir=league_history.HISTORY_DIR):
@@ -60,7 +62,7 @@ def build_league(raw, points_source=gameweek_points, history_dir=league_history.
     last_gw = max((r["gw"] for r in results), default=None)
     clubs = {t["id"]: t["short_name"] for t in raw["bootstrap"]["teams"]}
     players = {e["id"]: (e["web_name"], clubs[e["team"]]) for e in raw["bootstrap"]["elements"]}
-    league = League(results, last_gw, players, None, None, None)
+    league = League(results, last_gw, players, None, None, None, None)
     if last_gw is None or raw["classic"] is None:
         return league
     try:
@@ -69,9 +71,11 @@ def build_league(raw, points_source=gameweek_points, history_dir=league_history.
         return league
     draft_gws = sorted(d["event"] for d in raw["details"]["league"]["drafts"])
     if raw["transactions"] is not None and raw.get("trades") is not None:
-        history = stats.squad_moves(league_history.merged("transactions", raw["transactions"], history_dir),
+        transactions = league_history.merged("transactions", raw["transactions"], history_dir)
+        history = stats.squad_moves(transactions,
                                     league_history.merged("trades", raw["trades"], history_dir), owner_names)
         league.pickups, league.drops = stats.transfer_verdicts(history, points, draft_gws, last_gw)
+        league.swaps = stats.weekly_swaps(transactions, history, points, owner_names, last_gw)
         first_draft_ends = min([last_gw, *(gw - 1 for gw in draft_gws if gw > 1)])
         league.drafted = stats.squad_report(league_history.read_original_squads(history_dir), points, owner_names,
                                             first_draft_ends, history)
@@ -139,6 +143,17 @@ def move_bar(name, detail, points, longest, digits):
     return ui.div(ui.div(ui.div(name), ui.div(detail, class_="muted")),
                   ui.div(ui.div(class_="move-fill", style=f"width: {width:.1f}%")),
                   ui.strong(f"{points:.{digits}f}", class_="move-points"), class_="move")
+
+
+def swap_card(name, rows, player, longest):
+    """The award, then a bar for each player in the swap. player: ID -> how to show him. longest: as in `move_bar`."""
+    def swap(r):
+        sides = [ui.div(move_bar(player(r["in"]), "Picked up", r["in_points"], longest, 0), class_="picked-up"),
+                 ui.div(move_bar(player(r["out"]), "Dropped", r["out_points"], longest, 0), class_="dropped")]
+        points = f"{abs(r['gain'])} point{'' if abs(r['gain']) == 1 else 's'}"
+        return ui.div(ui.div(ui.strong(r["owner"]), ui.span(f"{'gained' if r['gain'] > 0 else 'lost'} {points}"), class_="fact"),
+                      *(sides if name == "best_pickup" else sides[::-1]))
+    return ui.div(ui.div(SWAP_AWARDS[name], class_="muted"), *[swap(r) for r in rows], class_=f"award {name}")
 
 
 SPLIT_LEGEND = ui.div(ui.span(ui.span(class_="dot kept"), "While on the team"),
@@ -222,6 +237,19 @@ def page_server(input, output, session):
                         class_="muted")
         return ui.div(ui.h2("Cottenham Conference League"), text)
 
+    def swap_awards(gw):
+        if league().swaps is None:
+            return ui.p(NO_PLAYER_DATA, class_="muted tab-note")
+        found = stats.swap_awards(league().swaps, gw)
+        rows = [r for name in SWAP_AWARDS for r in found[name]]
+        if not rows:
+            return ui.p("No transfer gained or lost points this week.", class_="muted tab-note")
+        longest = max(max(r["in_points"], r["out_points"]) for r in rows)  # both awards share a scale
+        return ui.div(ui.div(*[swap_card(name, found[name], player, longest) for name in SWAP_AWARDS if found[name]],
+                             class_="awards swap-awards"),
+                      ui.p("Best pickup and worst drop compare what the two players in a transfer scored that week, "
+                           "on the bench or not.", class_="muted tab-note"))
+
     @render.ui
     def awards():
         if note := coming_soon():
@@ -229,7 +257,8 @@ def page_server(input, output, session):
         gw = int(req(input.gw()))
         found = stats.weekly_awards(league().results, gw)
         return ui.div(ui.div(*[award_card(name, found[name]) for name in AWARDS if found[name]], class_="awards"),
-                      week_chart([r for r in league().results if r["gw"] == gw]))
+                      week_chart([r for r in league().results if r["gw"] == gw]),
+                      swap_awards(gw))
 
     @render.ui
     def luck():

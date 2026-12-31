@@ -47,9 +47,9 @@ def test_page_survives_missing_data(history):
         raise requests.ConnectionError
     good = GameweekPoints(lambda gw: {9: 6})
     full = league.build_league(make_raw(), good, history)
-    assert full.last_gw == 1 and full.pickups == [] and full.drafted[0]["points"] == 6
+    assert full.last_gw == 1 and full.swaps == [] and full.pickups == [] and full.drafted[0]["points"] == 6
     no_moves = league.build_league(make_raw(trades=None), good, history)
-    assert no_moves.pickups is None and no_moves.drafted is None and no_moves.results
+    assert no_moves.pickups is None and no_moves.swaps is None and no_moves.drafted is None and no_moves.results
     for raw, source in ((make_raw(classic=None), good), (make_raw(), GameweekPoints(fail))):
         part = league.build_league(raw, source, history)
         assert part.results and part.pickups is None and part.drafted is None
@@ -73,6 +73,15 @@ def test_place_change(place, deserved_place, shown):
 @pytest.mark.parametrize("points, longest, width", [(5, 10, "50.0%"), (10, 10, "100.0%"), (-1, 10, "0.0%"), (0, 0, "0.0%")])
 def test_move_bar(points, longest, width):
     assert f"width: {width}" in str(league.move_bar("Saka", "Doug · GW1", points, longest, 1))
+
+
+def test_swap_card_puts_the_award_winner_first():
+    row = {"owner": "Doug", "in": 1, "out": 2, "in_points": 3, "out_points": 12, "gain": -9}
+    html = str(league.swap_card("worst_drop", [row], {1: "Saka", 2: "Isak"}.get, 12))
+    assert "lost 9 points" in html and html.index("Isak") < html.index("Saka")
+    assert re.findall(r"width: ([\d.]+)%", html) == ["100.0", "25.0"]
+    html = str(league.swap_card("best_pickup", [{**row, "in_points": 1, "out_points": 0, "gain": 1}], {1: "Saka", 2: "Isak"}.get, 12))
+    assert "gained 1 point<" in html and html.index("Saka") < html.index("Isak")
 
 
 def test_week_chart():

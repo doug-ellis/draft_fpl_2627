@@ -24,6 +24,9 @@ each device. Changing the password logs every device out.
 Awards, the expected league table, transfers and the draft report, for finished gameweeks. It uses only FPL's league data, and must never
 show a forecast, because rivals can read it. The calculations are in `league_stats.py`.
 
+**Best pickup** and **Worst drop** are the transfers that gained and cost a team the most points in the chosen gameweek: what
+the player they added scored, minus what the player they dropped scored, on the bench or not. Trades do not count.
+
 `league_history/` keeps the league's transactions and trades in case FPL clears them at the redraft. Save the latest
 shortly before the redraft, and commit it:
 
