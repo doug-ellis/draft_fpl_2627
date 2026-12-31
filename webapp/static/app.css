@@ -92,10 +92,10 @@ table.players { width: 100%; }
 .versus { display: grid; grid-template-columns: 2.5rem 1fr 3rem 1fr 2.5rem; gap: .5rem; align-items: center; margin: .3rem 0; }
 .track { background: #eef1f3; height: .9rem; border-radius: 4px; overflow: hidden; } .track.left { display: flex; justify-content: flex-end; }
 .bar { background: #8a97a3; height: 100%; } .mine-bar { background: var(--mine); }
-.job { margin-bottom: 1rem; } .progress-row { display: flex; gap: .75rem; align-items: center; margin: .5rem 0; }
+.update-panel { margin-bottom: 1rem; } .update-panel .buttons { margin-top: 0; } .progress-row { display: flex; gap: .75rem; align-items: center; margin: .5rem 0; }
 .progress-row progress { flex: 1; height: 1rem; accent-color: var(--mine); }
 .controls { align-items: flex-end; } .controls .shiny-input-container { width: auto; min-width: 12rem; }
-.position, .plan-panel { margin-bottom: 1rem; } .position h3 .pos { margin-right: .5rem; }
+.position, .plan-panel { margin-bottom: 1rem; }
 .stats th, .stats td { white-space: nowrap; vertical-align: top; } .stats th[title] { cursor: help; }
 .stats .player-cell { white-space: normal; min-width: 11rem; } .stats .player-cell .pos { margin-right: .4rem; }
 .stats .divider td { font-weight: 600; } .stats .picked td { background: #eef8f3; }
@@ -124,6 +124,9 @@ table.players { width: 100%; }
 .awards { display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: .75rem; margin-top: .5rem; }
 .award { border: 1px solid var(--line); border-top: 4px solid var(--mine); border-radius: 8px; padding: .75rem; }
 .award .fact { margin-top: .35rem; }
+.swap-awards { margin-top: 1.25rem; grid-template-columns: repeat(auto-fit, minmax(min(300px, 100%), 1fr)); }
+.award .fact + div { margin-top: .35rem; } .worst_drop { border-top-color: #c62828; }
+.best_pickup .dropped .move-fill, .worst_drop .picked-up .move-fill { background: #7d8a96; } .worst_drop .dropped .move-fill { background: #c62828; }
 .split-chart { --kept: #1f77b4; --after: #d9730d; max-width: 900px; }
 .split-legend { display: flex; flex-wrap: wrap; gap: .25rem 1.25rem; margin: .5rem 0; font-size: .9rem; } .split-legend > span { display: flex; gap: .4rem; align-items: center; }
 .split { display: flex; gap: 2px; } .split > div { height: 14px; } .split > div:last-child { border-radius: 0 4px 4px 0; }

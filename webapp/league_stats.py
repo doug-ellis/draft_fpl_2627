@@ -76,6 +76,41 @@ def squad_moves(transactions, trades, owner_names):
     return history
 
 
+def weekly_swaps(transactions, history, points, owner_names, last_gw):
+    """[{gw, owner, in, out, in_points, out_points, gain}]: each player a team added, and the one who made way for him.
+
+    Points are for the first gameweek of the move only. history: from `squad_moves`. Several moves in one gameweek
+    count as their overall effect, so a player who came and went is skipped. Moves that a trade changed are left out."""
+    replaced = defaultdict(dict)  # (gw, owner) -> {player in: player out}
+    for t in sorted(transactions, key=lambda t: (t["event"], t["added"])):
+        if t["result"] != "a" or t["event"] > last_gw or t["entry"] not in owner_names:
+            continue
+        pairs = replaced[t["event"], owner_names[t["entry"]]]
+        player_in, player_out = t["element_in"], pairs.pop(t["element_out"], t["element_out"])
+        returned_for = next((i for i, o in pairs.items() if o == player_in), None)  # dropped earlier in the week
+        if returned_for is not None:
+            pairs[returned_for] = player_out
+        elif player_in != player_out:
+            pairs[player_in] = player_out
+    swaps = []
+    for (gw, owner), pairs in replaced.items():
+        for player_in, player_out in pairs.items():
+            # The last move of the gameweek is the one that counts, and must not be a trade.
+            if dict(history[owner, player_in])[gw] == "in" and dict(history[owner, player_out])[gw] == "out":
+                scored, missed = points.get((player_in, gw), 0), points.get((player_out, gw), 0)
+                swaps.append({"gw": gw, "owner": owner, "in": player_in, "out": player_out,
+                              "in_points": scored, "out_points": missed, "gain": scored - missed})
+    return swaps
+
+
+def swap_awards(swaps, gw):
+    """The swaps that gained and cost the most points that week. A tie gives several, and an empty list means none did."""
+    week = [s for s in swaps if s["gw"] == gw]
+    best, worst = max((s["gain"] for s in week), default=0), min((s["gain"] for s in week), default=0)
+    return {"best_pickup": [s for s in week if s["gain"] == best > 0],
+            "worst_drop": [s for s in week if s["gain"] == worst < 0]}
+
+
 def transfer_verdicts(history, points, draft_gws, last_gw):
     """(pickups, drops): [{owner, player, from_gw, to_gw, points, per_week, early_to_gw, early_points}].
 

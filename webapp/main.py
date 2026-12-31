@@ -1,5 +1,4 @@
 """The web app: a navigation bar built from PAGES. See README.md to add a page."""
-import os
 import sys
 from dataclasses import dataclass
 from itertools import groupby
@@ -15,7 +14,8 @@ for folder in (WEBAPP_DIR, WEBAPP_DIR.parent / "transfer", WEBAPP_DIR.parent / "
         sys.path.append(str(folder))
 
 from access import Gate, read_password
-from pages import data, league, live_draft, planner, prepare_board, transfers
+from jobs import HOSTED
+from pages import league, live_draft, planner, prepare_board, transfers
 
 
 @dataclass
@@ -29,15 +29,12 @@ class Page:
 PAGES = [
     Page("live_draft", "Draft", "Live draft", live_draft),
     Page("prepare_board", "Draft", "Prepare", prepare_board),
-    Page("transfers", "Transfers", "This week", transfers),
+    Page("transfers", "Transfers", "Data", transfers),
     Page("planner", "Transfers", "Planner", planner),
-    Page("data", "Transfers", "Data", data),
 ]
 
 
-# Set on Fly.io, which has no scraper, little memory, and a disk that is wiped at every restart.
-HOSTED = bool(os.environ.get("FPL_HOSTED"))
-PC_ONLY = {"prepare_board", "data"}
+PC_ONLY = {"prepare_board"}
 
 PUBLIC_PAGES = [Page("league", "", "League", league)]
 

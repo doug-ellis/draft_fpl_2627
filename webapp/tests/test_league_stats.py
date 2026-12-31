@@ -77,6 +77,31 @@ def test_transfers_follow_ownership():
     assert found == {(2, 2, 5): 814, (1, 4, 6): 315, (3, 4, 6): 915, (4, 6, 6): 406}
 
 
+def test_weekly_swaps_and_their_awards():
+    def move(n, gw, player_in, player_out, entry=100, result="a"):
+        return {"id": n, "added": f"2026-10-{n:02}T00:00:00Z", "event": gw, "entry": entry, "result": result,
+                "element_in": player_in, "element_out": player_out}
+
+    def swaps(moves, trades=()):
+        found = ls.weekly_swaps(moves, ls.squad_moves(moves, trades, NAMES), points, NAMES, 3)
+        return [(s["gw"], s["owner"], s["in"], s["out"], s["gain"]) for s in found]
+    points = {(p, g): p for p in range(1, 10) for g in range(1, 5)}
+    assert swaps([move(1, 2, 5, 1), move(2, 2, 6, 2, result="do"), move(3, 4, 6, 2)]) == [(2, "T0", 5, 1, 4)]
+    assert swaps([move(1, 2, 5, 1), move(2, 2, 9, 5)]) == [(2, "T0", 9, 1, 8)]  # 5 came and went
+    assert swaps([move(1, 2, 5, 1), move(2, 2, 1, 5)]) == []  # back where it started
+    assert swaps([move(1, 2, 5, 1), move(2, 2, 1, 3)]) == [(2, "T0", 5, 3, 2)]  # 1 came back, for 3
+    trade = {"event": 2, "offered_entry": 100, "received_entry": 101, "response_time": "2026-10-20T00:00:00Z", "state": "p",
+             "tradeitem_set": [{"element_in": 8, "element_out": 5}]}
+    assert swaps([move(1, 2, 5, 1), move(2, 2, 4, 6)], [trade]) == [(2, "T0", 4, 6, -2)]  # 5 was traded away
+
+    moves = [move(1, 2, 5, 1), move(2, 2, 6, 2, 101), move(3, 2, 3, 9, 102), move(4, 3, 7, 7 - 1, 102)]
+    rows = ls.weekly_swaps(moves, ls.squad_moves(moves, [], NAMES), points, NAMES, 3)
+    awards = ls.swap_awards(rows, 2)
+    assert [s["owner"] for s in awards["best_pickup"]] == ["T0", "T1"] and [s["out"] for s in awards["worst_drop"]] == [9]
+    assert len(ls.swap_awards(rows, 3)["best_pickup"]) == 1 and ls.swap_awards(rows, 3)["worst_drop"] == []
+    assert ls.swap_awards(rows, 1) == {"best_pickup": [], "worst_drop": []}
+
+
 def test_transfer_rankings():
     def move(n, gw, player_in, player_out):
         return {"added": f"2026-10-{n:02}T00:00:00Z", "event": gw, "entry": 100, "result": "a",

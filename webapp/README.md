@@ -24,6 +24,9 @@ each device. Changing the password logs every device out.
 Awards, the expected league table, transfers and the draft report, for finished gameweeks. It uses only FPL's league data, and must never
 show a forecast, because rivals can read it. The calculations are in `league_stats.py`.
 
+**Best pickup** and **Worst drop** are the transfers that gained and cost a team the most points in the chosen gameweek: what
+the player they added scored, minus what the player they dropped scored, on the bench or not. Trades do not count.
+
 `league_history/` keeps the league's transactions and trades in case FPL clears them at the redraft. Save the latest
 shortly before the redraft, and commit it:
 
@@ -48,8 +51,18 @@ Mock drafts are saved in `midseason_draft/outputs/mock/`. Starting a new mock re
 
 ## Transfer pages
 
-**This week** lists, for each position, the best free agents to pick up and which of your players to consider dropping,
-side by side. You choose the moves, and enter them on the FPL site yourself.
+**Data** starts with two buttons, which run one job at a time (about 90 seconds each when tested):
+
+- **Scrape results:** press it each week once the matches finish. The scraper only saves the gameweek that is live, so
+  keep to the times shown under the buttons.
+- **Make forecast:** press it after scraping. It also creates the weekly notebook if there is none for that gameweek.
+
+Together they do the same as `transfer/run_weekly_update.py`, and write to the same places. Closing the browser does not
+stop a job, but closing the app may.
+
+Below them, a tab for each position lists the best free agents to pick up and which of your players to consider dropping.
+Your line-up, all free agents, the head to head and the league are at the bottom. You choose the moves, and enter them on
+the FPL site yourself.
 
 - The tables show predicted points for the next gameweek, before the fixture; adjusted points for each of the next 6,
   which allow for the fixture and injuries; and transfers in from the main FPL game.
@@ -73,7 +86,7 @@ sent to the FPL site.
   as much as the one before, because forecasts get worse further ahead. A move has to add at least 0.25 on that scale.
   The points shown on the page are plain forecast points, without the weights.
 - **Recommended moves** are in the order to claim them, biggest gain first. Backups drop the same player, and are only
-  given while waivers are open. **Add to plan** puts a move and its backups in the plan on the This week page.
+  given while waivers are open. **Add to plan** puts a move and its backups in the plan on the Data page.
 - The chance that a rival takes a player is how often other teams in this league took players of the same rank in
   GW2-16 of 2026-27.
 - **Later** lists moves that add nothing to your next line-up, for players rivals rarely take. Waiting is a
@@ -87,16 +100,10 @@ The rule is in `planner.py`. Both pages share one plan and one set of live data,
 
 A double gameweek counts both matches. If the fixtures have changed since the forecast was made, both pages say so.
 
-**Data** runs the scraper and the forecast (about 90 seconds each when tested), one job at a time. Each week, once the matches finish, press
-**Scrape, then forecast**. It is the same as `transfer/run_weekly_update.py`, and writes to the same places. The scraper
-only saves the gameweek that is live, so keep to the times shown.
-
-Closing the browser does not stop a job, but closing the app may.
-
 ## The hosted site
 
-Fly.io runs the app from the files sent by `fly deploy`, and it sleeps when nobody is using it. Prepare and Data are left out, because
-the host has no scraper. Picks saved on the hosted Live draft page can be lost at any time, so run the real draft on the PC.
+Fly.io runs the app from the files sent by `fly deploy`, and it sleeps when nobody is using it. The Prepare page and the Data page's
+scrape and forecast buttons are left out, because the host has no scraper. Picks saved on the hosted Live draft page can be lost at any time, so run the real draft on the PC.
 
 `.github/workflows/update.yml` runs `auto_update.py` on GitHub twice a day. Once a gameweek is final it saves the results to `main`,
 makes the next forecast and deploys. To run it from a phone: github.com, this repo, Actions, Update the site, Run workflow.
